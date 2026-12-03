@@ -4,11 +4,10 @@
   they can be commanded and read.
 
   Arm joints:    commanded by POSITION (Gazebo follows these exactly; grasps
-                 are kept from slipping by the grasp_fix plugin, see arm.gazebo.xacro).
-  Finger joints: commanded by EFFORT (force). The gripper controller turns
-                 "go to this opening" into a force with a PID, so when the
-                 fingers hit a block they squeeze it with a limited force
-                 instead of trying to drive through it.
+                 are kept from slipping by the gripper_sim plugin, see arm.gazebo.xacro).
+  Finger joints: commanded by EFFORT (force). The grip_controller node reads
+                 the pad flex sensors and chooses the force, so it can hold
+                 an egg gently and a can firmly.
 
   The <hardware> plugin is the bridge to the "real" robot. In simulation it
   is Gazebo; on a real arm you'd swap this one plugin for your motor driver,

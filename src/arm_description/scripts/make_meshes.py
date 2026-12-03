@@ -291,9 +291,62 @@ def table():
     return parts
 
 
+def camera():
+    """Wrist depth camera, in camera_link (lens looks along +Z, same as the gripper)."""
+    return [
+        box((-0.009, -0.026, -0.012), (0.009, 0.026, 0.010), DARK),
+        rounded_cylinder(0.0065, 0.010, 0.014, (0.08, 0.08, 0.1), f=0.001).transformed(t=(0, -0.012, 0)),
+        rounded_cylinder(0.0065, 0.010, 0.014, (0.08, 0.08, 0.1), f=0.001).transformed(t=(0, 0.012, 0)),
+        disc(0.0035, 0.0145, (0.25, 0.45, 0.85)).transformed(t=(0, -0.012, 0)),
+        box((-0.0095, -0.004, -0.004), (-0.009, 0.004, 0.004), ORANGE),
+    ]
+
+
+# ------------------------------------------------------- objects to pick ---
+# Authored with their base on z = 0 (the world file shifts them up by half
+# their height, because Gazebo puts a model's origin at its centre).
+GLASS = (0.82, 0.92, 0.98)
+
+
+def glass():
+    h, r0, r1, t = 0.09, 0.026, 0.030, 0.0025
+    return [
+        revolve([(r0, 0.0), (r1, h)], GLASS, smooth=False),  # outside wall
+        revolve([(r1 - t, h), (r0 - t, 0.006)], GLASS, smooth=False),  # inside wall
+        revolve([(r1, h), (r1 - t, h)], GLASS, smooth=False),  # rim
+        disc(r0, 0.0, GLASS, up=False),
+        disc(r0 - t, 0.006, GLASS),
+    ]
+
+
+def egg():
+    pts = []
+    for k in range(25):
+        a = math.pi * k / 24
+        z = 0.0275 * (1 - math.cos(a))
+        r = 0.0215 * math.sin(a) * (1 - 0.12 * math.cos(a))  # fatter at the bottom
+        pts.append((r, z))
+    pts[0], pts[-1] = (0.0, 0.0), (0.0, 0.055)
+    return [revolve(pts, (0.96, 0.91, 0.80))]
+
+
+def can():
+    r, h = 0.033, 0.115
+    silver, red = (0.78, 0.79, 0.81), (0.80, 0.12, 0.12)
+    return [
+        revolve([(0.0, 0.0), (r - 0.004, 0.0), (r, 0.006)], silver),
+        revolve([(r, 0.006), (r, 0.012)], silver, smooth=False),
+        revolve([(r, 0.012), (r, h - 0.012)], red, smooth=False),
+        revolve([(r, h - 0.012), (r, h - 0.006), (r - 0.004, h)], silver),
+        disc(r - 0.004, h, silver),
+        revolve([(r + 0.0004, 0.04), (r + 0.0004, 0.075)], (0.95, 0.95, 0.95), smooth=False),  # label stripe
+    ]
+
+
 LINKS = {
     "base_link": base_link, "link1": link1, "link2": link2, "link3": link3, "link4": link4,
     "link5": link5, "link6": link6, "gripper_base": gripper_base, "finger": finger, "table": table,
+    "camera": camera, "glass": glass, "egg": egg, "can": can,
 }
 
 
@@ -405,6 +458,7 @@ def preview(path, meshes):
     poses["finger_l"] = poses["gripper_base"] @ T(t=(0, w, GRIP_BODY))
     poses["finger_r"] = poses["gripper_base"] @ T(rz(math.pi), (0, -w, GRIP_BODY))
     poses["table"] = np.eye(4)
+    poses["camera"] = poses["gripper_base"] @ T(t=(0.036, 0, 0.022))
 
     # Tiny software renderer: orthographic camera + z-buffer + Gouraud shading.
     from PIL import Image

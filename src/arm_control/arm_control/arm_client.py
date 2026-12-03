@@ -11,13 +11,18 @@ ArmClient: a small, blocking "move the robot" API for scripts.
     arm.gripper_open()
     arm.move_pose(0.35, 0.0, 0.10)                 # gripper pointing down
     arm.move_pose(0.35, 0.0, 0.03, straight=True)  # straight down
-    arm.gripper_close()
+    state = arm.grip(force_n=4.0)                  # close gently, hold 4 N
+    print(state["force_n"], state["object_width_mm"])
 
-Every call waits until the motion is finished (just sleeps for the planned
-time and then checks /joint_states), which keeps scripts easy to read.
-Units: metres and radians.
+Every call waits until the motion is finished (sleeps for the planned time,
+then checks /joint_states), which keeps scripts easy to read.
+Units: metres, radians, newtons, millimetres for the gripper opening.
+
+spin=False: use this when the node is already being spun by an executor in
+another thread (like inside web_control); ArmClient then just waits.
 """
 
+import json
 import math
 import time
 from typing import Optional, Sequence, Tuple
@@ -26,10 +31,10 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 from arm_control.kinematics import (
-    GRIPPER_CLOSED,
     GRIPPER_JOINTS,
     GRIPPER_OPEN,
     JOINT_NAMES,
@@ -40,9 +45,11 @@ from arm_control.kinematics import (
     solve_pose,
 )
 from arm_control.ros_utils import (
-    GRIPPER_TOPIC,
+    GRIPPER_COMMAND_TOPIC,
+    GRIPPER_STATE_TOPIC,
     TRAJECTORY_TOPIC,
-    gripper_trajectory,
+    gripper_grip_cmd,
+    gripper_open_cmd,
     single_point_trajectory,
     to_duration,
     travel_time,
@@ -51,15 +58,23 @@ from arm_control.ros_utils import (
 TABLE_HEIGHT = 0.75  # world z of base_link (the table top); see arm.urdf.xacro
 
 
+class Cancelled(Exception):
+    """Raised inside a motion when cancel() was called (e.g. the Stop button)."""
+
+
 class ArmClient:
-    def __init__(self, node: Node, max_speed: float = 1.0):
+    def __init__(self, node: Node, max_speed: float = 1.0, spin: bool = True):
         self.node = node
         self.max_speed = max_speed  # rad/s for the fastest joint
+        self.spin = spin
         self.q: Optional[list] = None
         self.finger: Optional[float] = None
+        self.grip_state: dict = {}
+        self._cancelled = False
         self._arm_pub = node.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
-        self._grip_pub = node.create_publisher(JointTrajectory, GRIPPER_TOPIC, 10)
+        self._grip_pub = node.create_publisher(String, GRIPPER_COMMAND_TOPIC, 10)
         node.create_subscription(JointState, "/joint_states", self._on_js, 10)
+        node.create_subscription(String, GRIPPER_STATE_TOPIC, self._on_grip_state, 10)
         self._state_client = None
 
     # ------------------------------------------------------------- plumbing
@@ -70,14 +85,37 @@ class ArmClient:
         if GRIPPER_JOINTS[0] in pos:
             self.finger = pos[GRIPPER_JOINTS[0]]
 
+    def _on_grip_state(self, msg: String):
+        try:
+            self.grip_state = json.loads(msg.data)
+        except ValueError:
+            pass
+
+    def cancel(self):
+        """Stop: hold the current pose and make the running motion raise Cancelled."""
+        self._cancelled = True
+        if self.q is not None:
+            self._arm_pub.publish(single_point_trajectory(self.q, 0.2))
+
+    def reset_cancel(self):
+        self._cancelled = False
+
+    def _check(self):
+        if self._cancelled:
+            raise Cancelled()
+
     def sleep(self, seconds: float):
         """Sleep while still processing incoming messages."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
-            rclpy.spin_once(self.node, timeout_sec=min(0.05, max(0.0, end - time.monotonic())))
+            self._check()
+            if self.spin:
+                rclpy.spin_once(self.node, timeout_sec=min(0.05, max(0.0, end - time.monotonic())))
+            else:
+                time.sleep(min(0.05, max(0.0, end - time.monotonic())))
 
     def wait_until_ready(self, timeout: float = 30.0) -> bool:
-        """Wait for /joint_states and both trajectory controllers."""
+        """Wait for /joint_states, the arm controller and the grip controller."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if (self.q is not None and self._arm_pub.get_subscription_count() > 0
@@ -88,6 +126,7 @@ class ArmClient:
 
     # ---------------------------------------------------------------- arm
     def move_joints(self, q: Sequence[float], seconds: Optional[float] = None, wait: bool = True):
+        self._check()
         seconds = seconds or travel_time(self.q, q, self.max_speed, min_time=0.5)
         self._arm_pub.publish(single_point_trajectory(q, seconds))
         if wait:
@@ -103,6 +142,7 @@ class ArmClient:
         straight=True moves the gripper along a straight line (good for going
         down onto / up away from an object) by solving IK every centimetre.
         """
+        self._check()
         if not straight or self.q is None:
             res = solve_pose(x, y, z, roll, pitch, yaw, seed=self.q)
             if not res.success:
@@ -152,21 +192,43 @@ class ArmClient:
         return False
 
     # ------------------------------------------------------------ gripper
-    def gripper(self, width: float, seconds: float = 0.6, wait: bool = True):
-        """width = distance of EACH finger from the centre (0 .. 0.04 m)."""
-        self._grip_pub.publish(gripper_trajectory(width, seconds))
+    def gripper_open(self, width_mm: float = 2000 * GRIPPER_OPEN, wait: bool = True):
+        """Open the fingers to width_mm between the pads (0 .. 80)."""
+        self._check()
+        self._grip_pub.publish(gripper_open_cmd(width_mm))
         if wait:
-            self.sleep(seconds + 0.4)
+            self.sleep(0.8)
 
-    def gripper_open(self):
-        self.gripper(GRIPPER_OPEN)
+    def grip(self, force_n: float, timeout: float = 3.0) -> dict:
+        """
+        Close until both flex sensors feel the object, then hold force_n per finger.
+        Returns the gripper state: force_n [left, right], object_width_mm,
+        holding (True when both pads press on something), missed (closed on nothing).
+        """
+        self._check()
+        self._grip_pub.publish(gripper_grip_cmd(force_n))
+        self.sleep(0.15)
+        end = time.monotonic() + timeout
+        settled = 0
+        while time.monotonic() < end:
+            s = self.grip_state
+            if s.get("missed"):
+                break
+            forces = s.get("force_n") or [0, 0]
+            if s.get("holding") and min(forces) > 0.7 * force_n:
+                settled += 1
+                if settled >= 4:  # stable for ~0.2 s
+                    break
+            else:
+                settled = 0
+            self.sleep(0.05)
+        return dict(self.grip_state)
 
-    def gripper_close(self):
-        self.gripper(GRIPPER_CLOSED, seconds=0.8)
+    def gripper_close(self, force_n: float = 10.0) -> dict:
+        return self.grip(force_n)
 
     def holding_something(self) -> bool:
-        """Fingers stopped well short of closed -> something is between them."""
-        return self.finger is not None and self.finger > 0.005
+        return bool(self.grip_state.get("holding"))
 
     # ------------------------------------------------- Gazebo object poses
     def object_pose(self, name: str, timeout: float = 3.0):
@@ -179,8 +241,13 @@ class ArmClient:
             self.node.get_logger().error("/gazebo/get_entity_state not available (is Gazebo running?)")
             return None
         fut = self._state_client.call_async(GetEntityState.Request(name=name, reference_frame="world"))
-        rclpy.spin_until_future_complete(self.node, fut, timeout_sec=timeout)
-        res = fut.result()
+        if self.spin:
+            rclpy.spin_until_future_complete(self.node, fut, timeout_sec=timeout)
+        else:
+            end = time.monotonic() + timeout
+            while not fut.done() and time.monotonic() < end:
+                time.sleep(0.02)
+        res = fut.result() if fut.done() else None
         if res is None or not res.success:
             return None
         p, o = res.state.pose.position, res.state.pose.orientation

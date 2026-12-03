@@ -31,6 +31,12 @@
     home: () => post("/api/home"),
     stop: () => post("/api/stop"),
     resetBlocks: () => post("/api/reset_blocks"),
+    scene: () => getJSON("/api/scene"),
+    chat: (after) => getJSON(`/api/chat?after=${after}`),
+    chatSend: (text) => post("/api/chat", { text }),
+    chatStop: () => post("/api/chat/stop"),
+    chatReset: () => post("/api/chat/reset"),
+    chatKey: (key) => post("/api/chat/key", { key }),
     demo: (action) => post("/api/demo", { action }),
   };
 
@@ -245,7 +251,8 @@
       this.grid = this.makeGrid();
       this.meshes = {}; // url -> [{buf, color}]
       this.robot = null;
-      this.state = { joints: {}, ghost: null, ghostBad: false, blocks: [], baseT: M.translate([0, 0, 0.75]) };
+      this.state = { joints: {}, ghost: null, ghostBad: false, objects: [], baseT: M.translate([0, 0, 0.75]) };
+      this.scene = {}; // object name -> shape spec from /api/scene
       this.view = { az: -0.75, el: 0.42, dist: 1.9, target: [0.2, 0, 0.82] };
       this.home = { ...this.view, target: [...this.view.target] };
       this.attachMouse();
@@ -286,6 +293,11 @@
       }
       const urls = new Set();
       for (const vis of Object.values(robot.links)) for (const v of vis) if (v.mesh) urls.add(v.mesh);
+      const scene = await api.scene().catch(() => []);
+      for (const o of Array.isArray(scene) ? scene : []) {
+        this.scene[o.name] = o;
+        if (o.mesh) urls.add(o.mesh);
+      }
       await Promise.all([...urls].map(async (u) => {
         const parts = await (await fetch(u)).json();
         this.meshes[u] = parts.map((p) => ({ buf: this.upload(p), color: p.color }));
@@ -395,6 +407,21 @@
       }
     }
 
+    /** One object on the table (pose from Gazebo = its centre; meshes are authored from their base). */
+    drawObject(o, spec, alpha) {
+      const T = M.mul(this.state.baseT, M.mul(M.translate([o.x, o.y, o.z]), M.quat(o.q)));
+      const tint = o.broken ? [0.3, 0.26, 0.26] : null;
+      if (spec.mesh && this.meshes[spec.mesh]) {
+        const Tm = M.mul(T, M.translate([0, 0, -spec.height / 2]));
+        for (const p of this.meshes[spec.mesh]) this.drawBuf(p.buf, Tm, tint || p.color, alpha);
+      } else if (spec.shape === "box") {
+        this.drawBuf(this.box, M.mul(T, M.scale(spec.size)), tint || spec.color, alpha);
+      } else {
+        const [r, h] = spec.size;
+        this.drawBuf(this.cyl, M.mul(T, M.scale([r, r, h])), tint || spec.color, alpha);
+      }
+    }
+
     draw() {
       const gl = this.gl, L = this.loc, t = this.t, v = this.view;
       if (!gl) return;
@@ -423,9 +450,20 @@
 
       const s = this.state;
       this.drawRobot(s.joints, null, 1);
-      for (const b of s.blocks || []) {
-        const T = M.mul(s.baseT, M.mul(M.translate([b.x, b.y, b.z]), M.mul(M.quat(b.q), M.scale([0.04, 0.04, 0.04]))));
-        this.drawBuf(this.box, T, b.color);
+      const seeThrough = [];
+      for (const o of s.objects || []) {
+        const spec = this.scene[o.name];
+        if (!spec) continue;
+        if (spec.alpha < 1) { seeThrough.push(o); continue; }
+        this.drawObject(o, spec, 1);
+      }
+      if (seeThrough.length) {
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        for (const o of seeThrough) this.drawObject(o, this.scene[o.name], this.scene[o.name].alpha + 0.15);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
       }
       if (s.ghost) {
         // see-through copy of the arm at the target joint angles

@@ -332,3 +332,24 @@ def limit_violations(q: Sequence[float]) -> List[str]:
 
 def clamp_to_limits(q: Sequence[float]) -> List[float]:
     return [min(max(float(v), lo), hi) for v, (lo, hi) in zip(q, LIMITS)]
+
+
+# ---------------------------------------------------------------------------
+# Wrist camera (must match camera_mount / camera_optical_joint in the URDF)
+# ---------------------------------------------------------------------------
+CAMERA_MOUNT = (0.036, 0.0, 0.022)  # gripper mount -> camera_link
+CAMERA_LENS = 0.012  # camera_link -> optical frame, along +Z
+SCAN_POSE = (0.336, 0.0, 0.33, 0.0, 0.0, 0.0)  # camera ~40 cm above (0.30, 0): sees x 0.07-0.53, y +-0.30
+
+
+def camera_pose(q: Sequence[float]) -> np.ndarray:
+    """
+    4x4 pose of camera_optical_frame in base_link (ROS camera convention:
+    x = image right, y = image down, z = straight out of the lens).
+    """
+    T = joint_frames(q)[len(CHAIN) - 1]  # link6
+    mount = np.eye(4)
+    mount[:3, 3] = (CAMERA_MOUNT[0], CAMERA_MOUNT[1], FLANGE + CAMERA_MOUNT[2] + CAMERA_LENS)
+    optical = np.eye(4)
+    optical[:3, :3] = rot_z(-math.pi / 2)
+    return T @ mount @ optical

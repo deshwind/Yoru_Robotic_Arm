@@ -1,0 +1,132 @@
+[
+ {
+  "name": "red_block",
+  "label": "red wooden block",
+  "shape": "box",
+  "size": [
+   0.04,
+   0.04,
+   0.04
+  ],
+  "height": 0.04,
+  "color": [
+   0.85,
+   0.15,
+   0.12
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "mesh": null
+ },
+ {
+  "name": "green_block",
+  "label": "green wooden block",
+  "shape": "box",
+  "size": [
+   0.04,
+   0.04,
+   0.04
+  ],
+  "height": 0.04,
+  "color": [
+   0.2,
+   0.7,
+   0.25
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "mesh": null
+ },
+ {
+  "name": "blue_block",
+  "label": "blue wooden block",
+  "shape": "box",
+  "size": [
+   0.04,
+   0.04,
+   0.04
+  ],
+  "height": 0.04,
+  "color": [
+   0.15,
+   0.35,
+   0.85
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "mesh": null
+ },
+ {
+  "name": "glass",
+  "label": "drinking glass",
+  "shape": "cylinder",
+  "size": [
+   0.028,
+   0.09
+  ],
+  "height": 0.09,
+  "color": [
+   0.82,
+   0.92,
+   0.98
+  ],
+  "alpha": 0.45,
+  "fragile": true,
+  "mesh": "/meshes/glass.json"
+ },
+ {
+  "name": "egg",
+  "label": "egg",
+  "shape": "cylinder",
+  "size": [
+   0.0205,
+   0.055
+  ],
+  "height": 0.055,
+  "color": [
+   0.96,
+   0.91,
+   0.8
+  ],
+  "alpha": 1.0,
+  "fragile": true,
+  "mesh": "/meshes/egg.json"
+ },
+ {
+  "name": "sponge",
+  "label": "kitchen sponge",
+  "shape": "box",
+  "size": [
+   0.07,
+   0.045,
+   0.035
+  ],
+  "height": 0.035,
+  "color": [
+   0.98,
+   0.85,
+   0.2
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "mesh": null
+ },
+ {
+  "name": "can",
+  "label": "soda can",
+  "shape": "cylinder",
+  "size": [
+   0.033,
+   0.115
+  ],
+  "height": 0.115,
+  "color": [
+   0.8,
+   0.12,
+   0.12
+  ],
+  "alpha": 1.0,
+  "fragile": true,
+  "mesh": "/meshes/can.json"
+ }
+]

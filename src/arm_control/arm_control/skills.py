@@ -1,0 +1,239 @@
+"""
+skills: the robot's "abilities", built from the lower-level pieces.
+
+    look()                      move above the table, take a picture, find objects
+    pick(object_id, force_n)    grab one of the objects found by look(), squeezing
+                                with force_n newtons per finger
+    place_in_tray() / place_on_table(x, y)
+    move_to(...), open_gripper(), grip(force_n), home(), status()
+
+Each skill returns a plain dict saying what happened (including the flex
+sensor readings), so a person, a script or the AI chat can decide what to do
+next. The AI agent (agent.py) calls exactly these.
+
+Needs an already-spinning node (web_control runs a MultiThreadedExecutor).
+"""
+
+from __future__ import annotations
+
+import math
+import threading
+import time
+from typing import Dict, List, Optional
+
+import numpy as np
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import CameraInfo, Image
+from std_msgs.msg import Empty, String
+
+from arm_control.arm_client import ArmClient, Cancelled
+from arm_control.kinematics import SCAN_POSE, camera_pose, home_joints
+from arm_control.perception import Detection, annotate, detect_objects, grasp_plan, image_to_base64
+
+TRAY = (0.10, 0.38)  # tray centre (base_link)
+TRAY_SPOTS = [(-0.04, -0.035), (0.04, -0.035), (-0.04, 0.035), (0.04, 0.035), (0.0, 0.0)]
+TRAY_FLOOR = 0.006
+MAX_GRIP_WIDTH = 0.074  # widest thing the fingers can get around (80 mm open, minus margin)
+CAMERA = "/wrist_camera"
+
+
+class RobotSkills:
+    def __init__(self, node: Node, arm: Optional[ArmClient] = None):
+        self.node = node
+        self.arm = arm or ArmClient(node, max_speed=1.0, spin=False)
+        self.lock = threading.Lock()  # one skill at a time
+        self.detections: Dict[int, Detection] = {}
+        self.last_look_time = 0.0
+        self.last_image_b64: Optional[str] = None  # annotated JPEG of the last look
+        self.held: Optional[dict] = None  # what the gripper is holding (from pick)
+        self.broken: List[str] = []  # objects reported broken by the simulator
+        self._tray_next = 0
+        self._rgb = self._depth = self._info = None
+        self._rgb_time = 0.0
+        node.create_subscription(Image, f"{CAMERA}/image_raw", self._on_rgb, qos_profile_sensor_data)
+        node.create_subscription(Image, f"{CAMERA}/depth/image_raw", self._on_depth, qos_profile_sensor_data)
+        node.create_subscription(CameraInfo, f"{CAMERA}/camera_info", self._on_info, qos_profile_sensor_data)
+        node.create_subscription(String, "/objects/broken", self._on_broken, 10)
+        self._reset_pub = node.create_publisher(Empty, "/objects/reset", 10)
+
+    # ------------------------------------------------------------- sensors
+    def _on_rgb(self, msg: Image):
+        self._rgb = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, 3)
+        self._rgb_time = time.monotonic()
+
+    def _on_depth(self, msg: Image):
+        self._depth = np.frombuffer(msg.data, np.float32).reshape(msg.height, msg.width)
+
+    def _on_info(self, msg: CameraInfo):
+        self._info = list(msg.k)
+
+    def _on_broken(self, msg: String):
+        if msg.data not in self.broken:
+            self.broken.append(msg.data)
+
+    def latest_image(self) -> Optional[np.ndarray]:
+        return self._rgb
+
+    def mend_objects(self):
+        """Simulator only: un-break everything (used by 'reset scene')."""
+        self._reset_pub.publish(Empty())
+        self.broken.clear()
+
+    def cancel(self):
+        self.arm.cancel()
+
+    # ------------------------------------------------------------- skills
+    def status(self) -> dict:
+        g = self.arm.grip_state
+        x, y, z, r, p, yw = self.arm.tool_pose() if self.arm.q else (None,) * 6
+        return {
+            "gripper_position_m": None if x is None else [round(x, 3), round(y, 3), round(z, 3)],
+            "gripper_rpy_deg": None if x is None else [round(math.degrees(a)) for a in (r, p, yw)],
+            "gripper": {
+                "opening_mm": g.get("width_mm"),
+                "flex_force_n": g.get("force_n"),
+                "holding_something": g.get("holding", False),
+                "target_force_n": g.get("target_force_n"),
+            },
+            "holding": self.held,
+            "known_objects": [d.summary() for d in self.detections.values()],
+            "seconds_since_last_look": round(time.monotonic() - self.last_look_time) if self.last_look_time else None,
+            "broken_objects": list(self.broken),
+        }
+
+    def look(self) -> dict:
+        """Move to the scan pose, take a fresh picture and detect objects."""
+        with self.lock:
+            self.arm.reset_cancel()
+            res = self.arm.move_pose(*SCAN_POSE)
+            if not res.success:
+                return {"ok": False, "error": f"can't reach the scan pose: {res.message}"}
+            self.arm.sleep(0.4)  # let the arm settle
+            asked = time.monotonic()
+            while self._rgb_time < asked + 0.15:  # wait for a frame taken after we stopped
+                if time.monotonic() - asked > 5.0:
+                    return {"ok": False, "error": "no image from the wrist camera (is Gazebo running?)"}
+                self.arm.sleep(0.05)
+            rgb, depth, K, q = self._rgb.copy(), self._depth.copy(), self._info, list(self.arm.q)
+            dets = detect_objects(rgb, depth, K, camera_pose(q))
+            self.detections = {d.id: d for d in dets}
+            self.last_look_time = time.monotonic()
+            self.last_image_b64 = image_to_base64(annotate(rgb, dets))
+            held = f"; the gripper is holding object #{self.held['id']}" if self.held else ""
+            return {
+                "ok": True,
+                "objects": [d.summary() for d in dets],
+                "note": ("Positions are metres from the robot base (x forward, y left), heights above the table. "
+                         "width = size across the narrow side, what the fingers close on (max 74 mm)." + held),
+                "image_b64": self.last_image_b64,
+            }
+
+    def pick(self, object_id: int, force_n: float) -> dict:
+        """Pick up a detected object, squeezing with force_n newtons per finger."""
+        with self.lock:
+            self.arm.reset_cancel()
+            d = self.detections.get(int(object_id))
+            if d is None:
+                return {"ok": False, "error": f"no object #{object_id}; call look_at_table first"}
+            if self.held:
+                return {"ok": False, "error": f"already holding object #{self.held['id']}; place it first"}
+            if d.width > MAX_GRIP_WIDTH:
+                return {"ok": False, "error": f"object #{d.id} is {d.width * 1000:.0f} mm wide, the gripper opens to 74 mm"}
+            force_n = min(max(float(force_n), 0.5), 20.0)
+            x, y, z, yaw = grasp_plan(d)
+            travel = max(d.height + 0.08, 0.14)
+            broken_before = set(self.broken)
+
+            self.arm.gripper_open(80)
+            for step in (lambda: self.arm.move_pose(x, y, travel, yaw=yaw),
+                         lambda: self.arm.move_pose(x, y, z, yaw=yaw, straight=True)):
+                res = step()
+                if not res.success:
+                    self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
+                    return {"ok": False, "error": f"can't reach object #{d.id}: {res.message}"}
+            g = self.arm.grip(force_n)
+            if not g.get("holding"):
+                self.arm.gripper_open(80)
+                self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
+                why = "the fingers closed on nothing" if g.get("missed") else "the flex sensors felt no firm contact"
+                return {"ok": False, "error": f"grasp failed: {why}. The object may have moved; look again."}
+            measured = {"flex_force_n": g.get("force_n"), "object_width_mm": g.get("object_width_mm")}
+            self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
+            self.arm.sleep(0.3)
+            g2 = self.arm.grip_state
+            newly_broken = [b for b in self.broken if b not in broken_before]
+            if not g2.get("holding"):
+                return {"ok": False, "error": "lost the object while lifting (it slipped out)", **measured,
+                        "broken": newly_broken}
+            self.held = {"id": d.id, "height": d.height, "grasp_z": z, "force_n": force_n, "color": d.color}
+            self.detections.pop(d.id, None)  # it's no longer on the table
+            result = {"ok": True, "picked": d.id, "grip_force_n": force_n, **measured,
+                      "flex_force_after_lift_n": g2.get("force_n")}
+            if newly_broken:
+                result["warning"] = f"the simulator reports {', '.join(newly_broken)} BROKE while gripping (squeezed too hard)"
+            return result
+
+    def _release_at(self, x, y, surface_z) -> dict:
+        held = self.held
+        if not held:
+            return {"ok": False, "error": "not holding anything"}
+        travel = max(held["height"] + surface_z + 0.10, 0.16)
+        release_z = surface_z + held["grasp_z"] + 0.012
+        for z, straight in ((travel, False), (release_z, True)):
+            res = self.arm.move_pose(x, y, z, straight=straight)
+            if not res.success:
+                return {"ok": False, "error": f"can't reach ({x:.2f}, {y:.2f}): {res.message}"}
+        self.arm.gripper_open(80)
+        self.arm.sleep(0.3)
+        self.arm.move_pose(x, y, travel, straight=True)
+        self.held = None
+        self.detections = {}  # the table changed: look again before the next pick
+        return {"ok": True, "placed": held["id"], "at": [round(x, 3), round(y, 3)]}
+
+    def place_in_tray(self) -> dict:
+        with self.lock:
+            self.arm.reset_cancel()
+            off = TRAY_SPOTS[self._tray_next % len(TRAY_SPOTS)]
+            self._tray_next += 1
+            return self._release_at(TRAY[0] + off[0], TRAY[1] + off[1], TRAY_FLOOR)
+
+    def place_on_table(self, x: float, y: float) -> dict:
+        with self.lock:
+            self.arm.reset_cancel()
+            if math.hypot(x - TRAY[0], y - TRAY[1]) < 0.12:
+                return {"ok": False, "error": "that's the tray; use place_in_tray"}
+            return self._release_at(float(x), float(y), 0.0)
+
+    def move_to(self, x, y, z, roll=0.0, pitch=0.0, yaw=0.0) -> dict:
+        with self.lock:
+            self.arm.reset_cancel()
+            if z < 0.02:
+                return {"ok": False, "error": "too close to the table (z must be at least 0.02 m)"}
+            res = self.arm.move_pose(x, y, z, *(math.radians(a) for a in (roll, pitch, yaw)))
+            return {"ok": res.success, "message": res.message}
+
+    def open_gripper(self, width_mm: float = 80.0) -> dict:
+        with self.lock:
+            self.arm.reset_cancel()
+            self.arm.gripper_open(width_mm)
+            if self.held:
+                self.held = None
+                self.detections = {}
+            return {"ok": True, "opening_mm": self.arm.grip_state.get("width_mm")}
+
+    def grip(self, force_n: float) -> dict:
+        with self.lock:
+            self.arm.reset_cancel()
+            g = self.arm.grip(min(max(float(force_n), 0.5), 20.0))
+            return {"ok": bool(g.get("holding")), "flex_force_n": g.get("force_n"),
+                    "object_width_mm": g.get("object_width_mm"), "missed": g.get("missed")}
+
+    def home(self) -> dict:
+        with self.lock:
+            self.arm.reset_cancel()
+            self.arm.move_joints(home_joints())
+            return {"ok": True}
+
+
+__all__ = ["RobotSkills", "Cancelled"]

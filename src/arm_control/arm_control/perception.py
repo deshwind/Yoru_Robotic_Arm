@@ -1,0 +1,199 @@
+"""
+perception: find objects on the table with the wrist depth camera.
+
+No machine learning here, just geometry, so every step is easy to follow:
+
+  1. every depth pixel -> a 3D point in the camera frame (pinhole model:
+     x = (u - cx) * depth / fx,  y = (v - cy) * depth / fy,  z = depth)
+  2. camera frame -> base_link, using the arm's forward kinematics
+     (kinematics.camera_pose(q))
+  3. keep the points that stick up above the table top (z > 6 mm), ignore
+     the tray and the robot itself
+  4. group neighbouring pixels into blobs = objects
+  5. measure each blob: centre, height, footprint (length x width), the
+     direction of its long side, and its colour
+
+What the objects ARE (glass? egg?) is left to the AI, which looks at the
+annotated image this module draws.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import math
+from dataclasses import asdict, dataclass
+from typing import List, Optional, Sequence, Tuple
+
+import numpy as np
+
+# Areas on the table that are not objects to pick up (base_link frame)
+TRAY_BOX = ((0.015, 0.185), (0.295, 0.465))  # x range, y range
+TABLE_X = (-0.28, 0.68)
+TABLE_Y = (-0.53, 0.53)
+ROBOT_RADIUS = 0.10  # ignore the robot's own base
+MIN_HEIGHT = 0.006  # metres above the table to count as "object"
+MAX_HEIGHT = 0.20  # anything taller is the robot's own arm/gripper
+MIN_PIXELS = 120
+
+
+@dataclass
+class Detection:
+    id: int
+    x: float  # centre, metres in base_link
+    y: float
+    height: float  # top above the table, metres
+    length: float  # footprint along the long side, metres
+    width: float  # footprint across (what the gripper would close on), metres
+    yaw: float  # direction of the long side, radians
+    round: bool  # footprint about as wide as long (cylinder / sphere / cube)
+    partial: bool  # touches the edge of the image: only partly seen, numbers less reliable
+    color: str
+    rgb: Tuple[int, int, int]
+    bbox: Tuple[int, int, int, int]  # x, y, w, h in the image (pixels)
+    pixels: int
+
+    def summary(self) -> dict:
+        d = asdict(self)
+        for k in ("x", "y", "height", "length", "width"):
+            d[k] = round(d[k], 3)
+        d["yaw_deg"] = round(math.degrees(d.pop("yaw")))
+        d.pop("pixels")
+        return d
+
+
+def color_name(rgb: Sequence[float]) -> str:
+    """Rough human colour name from an average RGB (0-255)."""
+    import colorsys
+
+    h, s, v = colorsys.rgb_to_hsv(*(c / 255 for c in rgb))
+    h *= 360
+    if v < 0.18:
+        return "black"
+    if s < 0.18:
+        return "white" if v > 0.8 else "grey"
+    if s < 0.35 and v > 0.7 and 20 <= h <= 70:
+        return "cream"
+    for limit, name in ((15, "red"), (40, "orange"), (70, "yellow"), (165, "green"),
+                        (200, "cyan"), (255, "blue"), (290, "purple"), (335, "pink"), (360, "red")):
+        if h < limit:
+            return name
+    return "unknown"
+
+
+def depth_to_points(depth: np.ndarray, K: Sequence[float], T_cam: np.ndarray) -> np.ndarray:
+    """(H, W) depth in metres -> (H, W, 3) points in base_link (NaN where invalid)."""
+    fx, fy, cx, cy = K[0], K[4], K[2], K[5]
+    h, w = depth.shape
+    v, u = np.mgrid[0:h, 0:w].astype(np.float32)
+    z = np.where(np.isfinite(depth) & (depth > 0.02), depth, np.nan).astype(np.float32)
+    cam = np.stack([(u - cx) * z / fx, (v - cy) * z / fy, z], axis=-1)
+    return cam @ T_cam[:3, :3].T.astype(np.float32) + T_cam[:3, 3].astype(np.float32)
+
+
+def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam: np.ndarray) -> List[Detection]:
+    import cv2
+
+    P = depth_to_points(depth, K, T_cam)
+    X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
+    with np.errstate(invalid="ignore"):
+        mask = (Z > MIN_HEIGHT) & (Z < MAX_HEIGHT)
+        mask &= (X > TABLE_X[0]) & (X < TABLE_X[1]) & (Y > TABLE_Y[0]) & (Y < TABLE_Y[1])
+        mask &= ~((X > TRAY_BOX[0][0]) & (X < TRAY_BOX[0][1]) & (Y > TRAY_BOX[1][0]) & (Y < TRAY_BOX[1][1]))
+        mask &= np.hypot(X, Y) > ROBOT_RADIUS
+    mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
+
+    found = []
+    for i in range(1, n):
+        area = stats[i, cv2.CC_STAT_AREA]
+        if area < MIN_PIXELS:
+            continue
+        sel = labels == i
+        pts = P[sel]
+        pts = pts[np.isfinite(pts).all(axis=1)]
+        if len(pts) < MIN_PIXELS:
+            continue
+        top = float(np.percentile(pts[:, 2], 97))
+        # footprint from the upper part of the object (its outline seen from above)
+        upper = pts[pts[:, 2] > top * 0.5] if top > 0.02 else pts
+        xy = upper[:, :2]
+        centre = xy.mean(axis=0)
+        cov = np.cov((xy - centre).T)
+        evals, evecs = np.linalg.eigh(cov)
+        major = evecs[:, 1]
+        yaw = math.atan2(major[1], major[0])
+        along = (xy - centre) @ major
+        across = (xy - centre) @ evecs[:, 0]
+        length = float(np.percentile(along, 99) - np.percentile(along, 1))
+        width = float(np.percentile(across, 99) - np.percentile(across, 1))
+        # The camera sees tall objects partly from the side, which drags the
+        # blob's centre outwards. The top surface doesn't have that problem,
+        # so take the centre from it when enough of it is visible.
+        cap = pts[pts[:, 2] > top - 0.012]
+        if len(cap) > 40:
+            c_min, c_max = np.percentile(cap[:, :2], 2, axis=0), np.percentile(cap[:, :2], 98, axis=0)
+            centre = (c_min + c_max) / 2
+        else:
+            mid_major = (np.percentile(along, 99) + np.percentile(along, 1)) / 2
+            mid_minor = (np.percentile(across, 99) + np.percentile(across, 1)) / 2
+            centre = centre + major * mid_major + evecs[:, 0] * mid_minor
+        colour = rgb[sel].reshape(-1, 3).astype(float)
+        bright = colour[colour.sum(axis=1) > 60]  # skip dark edge pixels
+        avg = tuple(int(c) for c in (bright if len(bright) else colour).mean(axis=0))
+        found.append(Detection(
+            id=0, x=float(centre[0]), y=float(centre[1]), height=top, length=max(length, width),
+            width=min(length, width), yaw=yaw if length >= width else yaw + math.pi / 2,
+            round=abs(length - width) < 0.2 * max(length, width),
+            partial=bool(stats[i, 0] <= 1 or stats[i, 1] <= 1 or stats[i, 0] + stats[i, 2] >= rgb.shape[1] - 1
+                         or stats[i, 1] + stats[i, 3] >= rgb.shape[0] - 1),
+            color=color_name(avg), rgb=avg,
+            bbox=(int(stats[i, 0]), int(stats[i, 1]), int(stats[i, 2]), int(stats[i, 3])), pixels=int(area),
+        ))
+    # number them left-to-right in the image, which is how people read it
+    found.sort(key=lambda d: d.bbox[0] + d.bbox[2] / 2)
+    for k, d in enumerate(found, 1):
+        d.id = k
+    return found
+
+
+def annotate(rgb: np.ndarray, detections: List[Detection]) -> "Image.Image":
+    """Draw a numbered box around each detection."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.fromarray(rgb).convert("RGB")
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", 18)
+    except OSError:
+        font = ImageFont.load_default()
+    for d in detections:
+        x, y, w, h = d.bbox
+        draw.rectangle([x - 3, y - 3, x + w + 3, y + h + 3], outline=(155, 135, 245), width=3)
+        label = f"#{d.id}"
+        tx, ty = x, max(0, y - 24)
+        box = draw.textbbox((tx, ty), label, font=font)
+        draw.rectangle([box[0] - 3, box[1] - 2, box[2] + 3, box[3] + 2], fill=(124, 102, 232))
+        draw.text((tx, ty), label, fill=(255, 255, 255), font=font)
+    return img
+
+
+def image_to_base64(img, fmt: str = "JPEG", quality: int = 85) -> str:
+    buf = io.BytesIO()
+    img.save(buf, format=fmt, quality=quality)
+    return base64.standard_b64encode(buf.getvalue()).decode()
+
+
+def grasp_plan(d: Detection) -> Tuple[float, float, float, float]:
+    """
+    Where to put tool0 to pick this object up: (x, y, z, yaw).
+    The fingers close along the gripper's Y axis, so turn the gripper until
+    that axis lies ACROSS the object (along its narrow side).
+    """
+    yaw = 0.0 if d.round else d.yaw  # tool Y across the object = tool X along the long side
+    yaw = (yaw + math.pi / 2) % math.pi - math.pi / 2  # gripper is symmetric: keep within +-90 deg
+    # Height of tool0 (middle of the finger pads). Two limits:
+    #  - the fingertips (2 cm below tool0) must stay above the table: z >= 0.026
+    #  - the gripper body (3.5 cm above tool0) must stay above the object's top
+    z = max(0.026, d.height - 0.028)
+    return d.x, d.y, z, yaw

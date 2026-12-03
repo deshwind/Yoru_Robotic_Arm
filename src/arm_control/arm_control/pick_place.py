@@ -54,7 +54,7 @@ def pick_and_place(arm: ArmClient, name: str, drop_xy) -> bool:
         return False
     if not arm.move_pose(bx, by, GRASP_Z, yaw=yaw, straight=True).success:
         return False
-    arm.gripper_close()
+    arm.grip(force_n=10.0)
     if not arm.holding_something():
         log.warn(f"{name}: gripper closed on nothing")
         arm.move_pose(bx, by, SAFE_Z, yaw=yaw, straight=True)

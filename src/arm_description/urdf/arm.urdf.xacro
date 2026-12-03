@@ -230,6 +230,29 @@
   <xacro:finger side="left" yaw="0"/>
   <xacro:finger side="right" yaw="${PI}"/>
 
+  <!-- Wrist depth camera on the front of the gripper, looking the same way
+       as the fingers. camera_optical_frame follows the ROS camera convention
+       (x right, y down, z forward); images are published in that frame. -->
+  <joint name="camera_mount" type="fixed">
+    <parent link="gripper_base"/>
+    <child link="camera_link"/>
+    <origin xyz="0.036 0 0.022"/>
+  </joint>
+  <link name="camera_link">
+    <xacro:mesh_visual name="camera"/>
+    <collision>
+      <origin xyz="0 0 0"/>
+      <geometry><box size="0.018 0.052 0.022"/></geometry>
+    </collision>
+    <xacro:box_inertial m="0.05" x="0.018" y="0.052" z="0.022"/>
+  </link>
+  <joint name="camera_optical_joint" type="fixed">
+    <parent link="camera_link"/>
+    <child link="camera_optical_frame"/>
+    <origin xyz="0 0 0.012" rpy="0 0 ${-PI/2}"/>
+  </joint>
+  <link name="camera_optical_frame"/>
+
   <!-- tool0: between the finger pads. IK targets THIS frame. -->
   <link name="tool0"/>
   <joint name="tool0_joint" type="fixed">

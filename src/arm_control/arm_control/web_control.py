@@ -17,11 +17,20 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     GET  /api/topics        ROS topics with type and publisher/subscriber counts
     POST /api/pose          {"x":0.35, "y":0, "z":0.15, "roll":0, "pitch":0, "yaw":30}
     POST /api/joints        {"positions":[j1, j2, j3, j4, j5, j6]}
-    POST /api/gripper       {"action":"open"} | {"action":"close"} | {"width_mm":30}
+    POST /api/gripper       {"action":"open"} | {"action":"grip","force_n":3} | {"width_mm":30}
     POST /api/home          go to the home pose
     POST /api/stop          hold the current position (and stop the demo)
     POST /api/reset_blocks  put the blocks back where they started
     POST /api/demo          {"action":"start"} | {"action":"stop"}  (runs pick_place)
+    GET  /api/scene         the objects on the table (shapes, colours) for the 3D view
+    GET  /api/camera.jpg    live wrist camera picture; /api/camera/annotated.jpg = last look_at_table
+
+  AI chat (see agent.py; needs an Anthropic API key):
+    POST /api/chat          {"text": "put the egg in the tray"}   starts one chat turn
+    GET  /api/chat?after=N  chat events after number N, plus busy / key status
+    POST /api/chat/stop     stop the AI and the arm
+    POST /api/chat/reset    start a new conversation
+    POST /api/chat/key      {"key": "sk-ant-..."}  use this API key (kept in memory only)
 
 roll = pitch = yaw = 0 means the gripper points straight down (see kinematics.py).
 
@@ -29,7 +38,9 @@ Example:
     curl -X POST localhost:8080/api/pose -d '{"x":0.32,"y":-0.14,"z":0.12,"roll":0,"pitch":0,"yaw":0}'
 """
 
+import base64
 import collections
+import io
 import json
 import math
 import os
@@ -39,7 +50,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import rclpy
 from ament_index_python.packages import get_package_share_directory
@@ -52,6 +63,12 @@ from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory
 
 from arm_control.arm_client import TABLE_HEIGHT
+from arm_control.skills import RobotSkills
+
+try:  # the chat needs the `anthropic` package (pip install anthropic)
+    from arm_control.agent import MODEL, ArmAgent
+except ImportError as _e:  # keep the rest of Arm Studio working without it
+    ArmAgent, MODEL, _AGENT_IMPORT_ERROR = None, None, str(_e)
 from arm_control.kinematics import (
     GRIPPER_JOINTS,
     GRIPPER_OPEN,
@@ -63,9 +80,11 @@ from arm_control.kinematics import (
     tool_pose,
 )
 from arm_control.ros_utils import (
-    GRIPPER_TOPIC,
+    GRIPPER_COMMAND_TOPIC,
+    GRIPPER_STATE_TOPIC,
     TRAJECTORY_TOPIC,
-    gripper_trajectory,
+    gripper_grip_cmd,
+    gripper_open_cmd,
     single_point_trajectory,
     travel_time,
 )
@@ -77,7 +96,16 @@ CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".json": "application/json",
 }
-BLOCK_COLORS = {"red": [0.85, 0.15, 0.12], "green": [0.2, 0.7, 0.25], "blue": [0.15, 0.35, 0.85]}
+
+
+def load_scene() -> list:
+    """Objects on the table, written by arm_bringup/scripts/make_world.py."""
+    try:
+        path = os.path.join(get_package_share_directory("arm_bringup"), "worlds", "scene.json")
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError, LookupError):
+        return []
 
 
 def parse_robot(urdf_xml: str) -> dict:
@@ -122,29 +150,41 @@ def parse_robot(urdf_xml: str) -> dict:
     return {"links": links, "joints": joints}
 
 
+def _jpeg(rgb, quality=80) -> bytes:
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.fromarray(rgb).save(buf, format="JPEG", quality=quality)
+    return buf.getvalue()
+
+
 class WebControlNode(Node):
     def __init__(self):
         super().__init__("web_control")
         self.declare_parameter("host", "0.0.0.0")
         self.declare_parameter("port", 8080)
         self.declare_parameter("max_speed", 1.2)  # rad/s, fastest any joint may move
-        self.declare_parameter("blocks", ["red_block", "green_block", "blue_block"])
+        self.scene = load_scene()
 
         self._lock = threading.Lock()
         self._q = None  # latest arm joint positions (radians)
         self._finger = None  # latest left finger position (m)
         self._q_time = 0.0
-        self._grip_cmd = GRIPPER_OPEN
         self._last = {"ok": True, "message": "no command yet", "target": None}
         self._robot = None  # parsed /robot_description
         self._blocks = {}  # name -> pose dict (base_link frame)
         self._block_start = {}  # first pose seen, for "reset blocks"
         self._demo = None  # subprocess running pick_place
         self._demo_log = collections.deque(maxlen=12)
+        self._chat_events = []  # (number, event) for the chat panel
+        self._chat_lock = threading.Lock()
+        self._chat_n = 0
 
         cb = ReentrantCallbackGroup()
         self._pub = self.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
-        self._grip_pub = self.create_publisher(JointTrajectory, GRIPPER_TOPIC, 10)
+        self._grip_pub = self.create_publisher(String, GRIPPER_COMMAND_TOPIC, 10)
+        self._grip_state = {}
+        self.create_subscription(String, GRIPPER_STATE_TOPIC, self._on_grip_state, 10)
         self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/robot_description", self._on_description, latched)
@@ -161,6 +201,10 @@ class WebControlNode(Node):
         except ImportError:
             pass
 
+        # High-level skills (look / pick / place) and the AI chat that uses them
+        self.skills = RobotSkills(self)
+        self.agent = ArmAgent(self.skills, self._chat_emit) if ArmAgent else None
+
     # ---- ROS side ---------------------------------------------------------
     def _on_joint_states(self, msg: JointState):
         pos = dict(zip(msg.name, msg.position))
@@ -170,6 +214,14 @@ class WebControlNode(Node):
                 self._q_time = time.monotonic()
             if GRIPPER_JOINTS[0] in pos:
                 self._finger = pos[GRIPPER_JOINTS[0]]
+
+    def _on_grip_state(self, msg: String):
+        try:
+            state = json.loads(msg.data)
+        except ValueError:
+            return
+        with self._lock:
+            self._grip_state = state
 
     def _on_description(self, msg: String):
         try:
@@ -183,7 +235,7 @@ class WebControlNode(Node):
     def _poll_blocks(self):
         if not self._get_state.service_is_ready():
             return
-        for name in self.get_parameter("blocks").value:
+        for name in [o["name"] for o in self.scene]:
             fut = self._get_state.call_async(self._GetReq(name=name, reference_frame="world"))
             fut.add_done_callback(lambda f, n=name: self._on_block(n, f))
 
@@ -217,8 +269,9 @@ class WebControlNode(Node):
     def api_state(self):
         with self._lock:
             q, finger, age = self._q, self._finger, time.monotonic() - self._q_time
-            last, grip_cmd = dict(self._last), self._grip_cmd
+            last, grip = dict(self._last), dict(self._grip_state)
             blocks = dict(self._blocks)
+        broken = set(self.skills.broken)
         out = {
             "connected": q is not None and age < 1.0,
             "joint_names": JOINT_NAMES,
@@ -228,10 +281,7 @@ class WebControlNode(Node):
             "fingers": None,
             "pose": None,
             "gripper": None,
-            "blocks": [
-                {"name": n, "color": next((c for k, c in BLOCK_COLORS.items() if n.startswith(k)), [0.7, 0.7, 0.7]), **b}
-                for n, b in sorted(blocks.items())
-            ],
+            "objects": [{"name": n, "broken": n in broken, **b} for n, b in sorted(blocks.items())],
             "demo": {"running": self._demo_running(), "log": list(self._demo_log)},
         }
         if q is not None:
@@ -241,11 +291,7 @@ class WebControlNode(Node):
                            "roll": math.degrees(roll), "pitch": math.degrees(pitch), "yaw": math.degrees(yaw)}
         if finger is not None:
             out["fingers"] = finger
-            out["gripper"] = {
-                "width_mm": 2000 * finger,
-                "target_mm": 2000 * grip_cmd,
-                "holding": grip_cmd < 0.005 and finger > 0.005,
-            }
+            out["gripper"] = grip or {"width_mm": 2000 * finger, "holding": False}
         return 200, out
 
     def api_robot(self):
@@ -300,24 +346,24 @@ class WebControlNode(Node):
         return self._remember({"ok": True, "message": "going home", "target": [math.degrees(v) for v in q]})
 
     def api_gripper(self, body):
+        """{"action":"open"} | {"action":"close"} | {"action":"grip","force_n":3} | {"width_mm":30}"""
         action = str(body.get("action", "")).lower()
-        if action == "open":
-            width = GRIPPER_OPEN
-        elif action == "close":
-            width = 0.0
-        else:
-            try:
-                width = float(body["width_mm"]) / 2000
-            except (KeyError, TypeError, ValueError):
-                return 400, {"ok": False, "message": 'need {"action":"open"|"close"} or {"width_mm": number}'}
-        width = min(max(width, 0.0), GRIPPER_OPEN)
-        with self._lock:
-            self._grip_cmd = width
-        self._grip_pub.publish(gripper_trajectory(width, 0.6))
-        return 200, {"ok": True, "message": f"gripper -> {2000 * width:.0f} mm"}
+        try:
+            if action in ("close", "grip"):
+                force = min(max(float(body.get("force_n", 10.0)), 0.5), 20.0)
+                self._grip_pub.publish(gripper_grip_cmd(force))
+                return 200, {"ok": True, "message": f"gripping with {force:.1f} N"}
+            width_mm = 2000 * GRIPPER_OPEN if action == "open" else float(body["width_mm"])
+        except (KeyError, TypeError, ValueError):
+            return 400, {"ok": False, "message": 'need {"action":"open"|"close"|"grip", "force_n": N} or {"width_mm": number}'}
+        width_mm = min(max(width_mm, 0.0), 2000 * GRIPPER_OPEN)
+        self._grip_pub.publish(gripper_open_cmd(width_mm))
+        return 200, {"ok": True, "message": f"gripper -> {width_mm:.0f} mm"}
 
     def api_stop(self, _body):
         self._stop_demo()
+        if self.agent:
+            self.agent.stop()
         with self._lock:
             q = self._q
         if q is None:
@@ -338,7 +384,9 @@ class WebControlNode(Node):
             pos.x, pos.y, pos.z = b["x"], b["y"], b["z"] + TABLE_HEIGHT + 0.002
             ori.x, ori.y, ori.z, ori.w = b["q"]
             self._set_state.call_async(req)
-        return 200, {"ok": True, "message": f"reset {len(starts)} blocks"}
+        self.skills.mend_objects()
+        self.skills.held, self.skills.detections = None, {}
+        return 200, {"ok": True, "message": f"reset {len(starts)} objects"}
 
     def api_demo(self, body):
         if str(body.get("action", "start")) == "stop":
@@ -367,12 +415,99 @@ class WebControlNode(Node):
             os.killpg(self._demo.pid, signal.SIGINT)
 
 
+
+    # ---- scene, camera and chat endpoints ------------------------------------
+    def api_scene(self):
+        return 200, self.scene
+
+
+    def camera_jpeg(self):
+        rgb = self.skills.latest_image()
+        return None if rgb is None else _jpeg(rgb)
+
+
+    def annotated_jpeg(self):
+        b64 = self.skills.last_image_b64
+        return None if b64 is None else base64.standard_b64decode(b64)
+
+
+    def _chat_emit(self, event: dict):
+        with self._chat_lock:
+            self._chat_n += 1
+            self._chat_events.append((self._chat_n, event))
+            del self._chat_events[:-2000]  # keep memory bounded
+
+
+    def api_chat_get(self, query):
+        try:
+            after = int(query.get("after", ["0"])[0])
+        except ValueError:
+            after = 0
+        with self._chat_lock:
+            events = [{"n": n, **e} for n, e in self._chat_events if n > after]
+            last = self._chat_n
+        return 200, {
+            "events": events,
+            "last": last,
+            "available": self.agent is not None,
+            "unavailable_reason": None if self.agent else f"the anthropic package is missing ({_AGENT_IMPORT_ERROR}); run: pip3 install --user anthropic",
+            "busy": bool(self.agent and self.agent.busy),
+            "has_key": bool(self.agent and self.agent.has_credentials()),
+            "model": MODEL,
+        }
+
+
+    def api_chat_post(self, body):
+        if not self.agent:
+            return 503, {"ok": False, "message": "AI chat unavailable: pip3 install --user anthropic"}
+        text = str(body.get("text", "")).strip()
+        if not text:
+            return 400, {"ok": False, "message": "empty message"}
+        if self.agent.busy:
+            return 409, {"ok": False, "message": "still working on the last request (press Stop to interrupt)"}
+        self._chat_emit({"type": "user", "text": text})
+        self.agent.busy = True
+        threading.Thread(target=self.agent.run, args=(text,), daemon=True).start()
+        return 200, {"ok": True}
+
+
+    def api_chat_stop(self, _body):
+        if self.agent:
+            self.agent.stop()
+        return 200, {"ok": True, "message": "stopping"}
+
+
+    def api_chat_reset(self, _body):
+        if self.agent:
+            if self.agent.busy:
+                return 409, {"ok": False, "message": "stop the current request first"}
+            self.agent.reset()
+        with self._chat_lock:
+            self._chat_events.clear()
+        self._chat_emit({"type": "reset"})
+        return 200, {"ok": True}
+
+
+    def api_chat_key(self, body):
+        if not self.agent:
+            return 503, {"ok": False, "message": "AI chat unavailable"}
+        key = str(body.get("key", "")).strip()
+        if not key.startswith("sk-ant-"):
+            return 400, {"ok": False, "message": "that doesn't look like an Anthropic API key (sk-ant-...)"}
+        self.agent.set_api_key(key)
+        return 200, {"ok": True, "message": "API key set for this session (not saved to disk)"}
+
+
 def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
-    routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics, "/api/robot": node.api_robot}
+    routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics, "/api/robot": node.api_robot,
+                  "/api/scene": node.api_scene}
+    images = {"/api/camera.jpg": node.camera_jpeg, "/api/camera/annotated.jpg": node.annotated_jpeg}
     routes_post = {
         "/api/pose": node.api_pose, "/api/joints": node.api_joints, "/api/stop": node.api_stop,
         "/api/gripper": node.api_gripper, "/api/home": node.api_home,
         "/api/reset_blocks": node.api_reset_blocks, "/api/demo": node.api_demo,
+        "/api/chat": node.api_chat_post, "/api/chat/stop": node.api_chat_stop,
+        "/api/chat/reset": node.api_chat_reset, "/api/chat/key": node.api_chat_key,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -400,9 +535,17 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
                 self._send(200, f.read(), ctype, cache)
 
         def do_GET(self):
-            path = urlparse(self.path).path
+            url = urlparse(self.path)
+            path = url.path
             if path in routes_get:
                 return self._json(*routes_get[path]())
+            if path == "/api/chat":
+                return self._json(*node.api_chat_get(parse_qs(url.query)))
+            if path in images:
+                data = images[path]()
+                if data is None:
+                    return self._json(404, {"message": "no image yet"})
+                return self._send(200, data, "image/jpeg")
             if path.startswith("/meshes/"):
                 return self._file(mesh_root, path[len("/meshes/"):], cache=True)
             return self._file(web_root, "index.html" if path in ("", "/") else path.lstrip("/"))

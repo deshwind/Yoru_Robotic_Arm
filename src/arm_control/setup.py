@@ -29,6 +29,7 @@ setup(
             "web_control = arm_control.web_control:main",
             "pick_place = arm_control.pick_place:main",
             "gripper = arm_control.gripper:main",
+            "grip_controller = arm_control.grip_controller:main",
         ],
     },
 )

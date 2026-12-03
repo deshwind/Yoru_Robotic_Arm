@@ -1,16 +1,20 @@
 """Small ROS helpers shared by the arm_control nodes."""
 
+import json
 from typing import Optional, Sequence
 
 from builtin_interfaces.msg import Duration
+from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from arm_control.kinematics import GRIPPER_JOINTS, GRIPPER_OPEN, JOINT_NAMES
+from arm_control.kinematics import GRIPPER_OPEN, JOINT_NAMES
 
-# The JointTrajectoryControllers (configured in arm_bringup/config/controllers.yaml)
-# listen on these topics. Publishing a JointTrajectory here makes things move.
+# The arm's JointTrajectoryController (arm_bringup/config/controllers.yaml)
+# listens here. Publishing a JointTrajectory makes the arm move.
 TRAJECTORY_TOPIC = "/arm_controller/joint_trajectory"
-GRIPPER_TOPIC = "/gripper_controller/joint_trajectory"
+# The grip_controller node listens here (JSON commands) and reports on GRIPPER_STATE_TOPIC.
+GRIPPER_COMMAND_TOPIC = "/gripper/command"
+GRIPPER_STATE_TOPIC = "/gripper/state"
 
 
 def to_duration(seconds: float) -> Duration:
@@ -33,14 +37,14 @@ def single_point_trajectory(q: Sequence[float], seconds: float, names: Optional[
     return traj
 
 
-def gripper_trajectory(width: float, seconds: float = 0.6) -> JointTrajectory:
-    """
-    Open the gripper so each finger is `width` metres from the centre
-    (0 = closed, GRIPPER_OPEN = fully open). Closing on an object leaves the
-    fingers short of their target, and the controller keeps squeezing.
-    """
-    w = min(max(float(width), 0.0), GRIPPER_OPEN)
-    return single_point_trajectory([w, w], seconds, GRIPPER_JOINTS)
+def gripper_open_cmd(width_mm: float = 2000 * GRIPPER_OPEN) -> String:
+    """Open the fingers to `width_mm` between the pads (0 .. 80)."""
+    return String(data=json.dumps({"action": "open", "width_mm": float(width_mm)}))
+
+
+def gripper_grip_cmd(force_n: float) -> String:
+    """Close until both pads touch, then hold `force_n` newtons per finger."""
+    return String(data=json.dumps({"action": "grip", "force_n": float(force_n)}))
 
 
 def travel_time(q_from: Sequence[float], q_to: Sequence[float], max_speed: float, min_time: float = 0.3) -> float:

@@ -19,6 +19,7 @@ import rclpy
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
+from std_msgs.msg import String
 from trajectory_msgs.msg import JointTrajectory
 
 from arm_control.kinematics import (
@@ -30,9 +31,9 @@ from arm_control.kinematics import (
     tool_pose,
 )
 from arm_control.ros_utils import (
-    GRIPPER_TOPIC,
+    GRIPPER_COMMAND_TOPIC,
     TRAJECTORY_TOPIC,
-    gripper_trajectory,
+    gripper_open_cmd,
     single_point_trajectory,
 )
 
@@ -62,7 +63,7 @@ class SliderNode(Node):
             self.create_timer(0.05, self._publish_joint_states)  # 20 Hz
         else:
             self.traj_pub = self.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
-            self.grip_pub = self.create_publisher(JointTrajectory, GRIPPER_TOPIC, 10)
+            self.grip_pub = self.create_publisher(String, GRIPPER_COMMAND_TOPIC, 10)
             self.create_timer(0.1, self._send_if_changed)  # max 10 commands/s
         self.get_logger().info(f"joint_sliders running in '{self.mode}' mode")
 
@@ -88,7 +89,7 @@ class SliderNode(Node):
         if send_arm:
             self.traj_pub.publish(single_point_trajectory(q, 0.3))
         if send_grip:
-            self.grip_pub.publish(gripper_trajectory(grip, 0.3))
+            self.grip_pub.publish(gripper_open_cmd(2000 * grip))
 
 
 class SliderWindow:

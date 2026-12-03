@@ -15,8 +15,9 @@ What happens, in order:
   4. Once spawned, three controllers are started, one after the other:
        joint_state_broadcaster  -> /joint_states
        arm_controller           <- /arm_controller/joint_trajectory
-       gripper_controller       <- /gripper_controller/joint_trajectory
-  5. ik_node (drag-the-marker IK), RViz and web_control (browser UI on :8080) start.
+       gripper_controller       <- /gripper_controller/commands (finger forces)
+  5. grip_controller turns gripper commands + flex sensor readings into finger forces.
+  6. ik_node (drag-the-marker IK), RViz and web_control (browser UI on :8080) start.
 """
 
 import os
@@ -114,6 +115,8 @@ def generate_launch_description():
         parameters=[{"mode": "controller"}, sim_time],
         output="screen", condition=IfCondition(sliders),
     )
+    # wall-clock timers: Gazebo's /clock only ticks at 10 Hz, too coarse for a 200 Hz force loop
+    grip_node = Node(package="arm_control", executable="grip_controller", output="screen")
     web_node = Node(
         package="arm_control", executable="web_control",
         output="screen", condition=IfCondition(web),
@@ -136,5 +139,5 @@ def generate_launch_description():
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[jsb])),
         RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[arm])),
         RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[gripper])),
-        RegisterEventHandler(OnProcessExit(target_action=gripper, on_exit=[ik_node, slider_node, rviz_node, web_node])),
+        RegisterEventHandler(OnProcessExit(target_action=gripper, on_exit=[grip_node, ik_node, slider_node, rviz_node, web_node])),
     ])
