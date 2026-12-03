@@ -7,8 +7,10 @@ simulated in ROS 2 Humble + Gazebo Classic, built as a learning project.
 - **Force-controlled grip**: closes gently until it feels contact, then holds a chosen force
 - **Wrist depth camera** + geometry-based object detection
 - **Breakable objects** (glass, egg, can) that crack if squeezed too hard
-- **AI chat** (Claude): tell it "put the egg in the tray, gently" and it looks,
-  identifies the objects, picks a safe grip force and does it
+- **Grip by touch**: lifts with a light squeeze and squeezes harder only if the object slips,
+  so it always uses the lightest grip that holds
+- **No-chat controls**: object cards, a routine builder, offline voice commands, game controller
+- **Optional AI chat** (Claude): "put the egg in the tray, gently" in your own words
 
 ![preview](src/arm_description/meshes/preview.png)
 
@@ -97,12 +99,28 @@ fingers opening along Y. `yaw` twists it, `pitch` tilts the fingertips forward
 Open **http://localhost:8080** while the Gazebo launch is running. A short setup guide
 appears the first time (reopen it with the **?** button).
 
-**Simple mode** (default): the 3D view, what the arm sees, and the assistant.
-- **Click any object** in the camera picture or the 3D view: ask the assistant to put it in
-  the tray / say what it is, or pick it up yourself *gently* (2.5 N), *normally* (6 N) or *firmly* (12 N)
-- Quick buttons: Look, Put in tray, Put back, Open hand, Home, Reset table
-- Pop-up notifications (picked, placed, broke...) and a **History** of everything the arm did
-- Spoken replies (speaker icon to mute), voice input in Chrome/Edge, light/dark theme
+**Simple mode** (default): the 3D view, what the arm sees, and the Control panel.
+
+- **Objects** tab: press **Look** and every object on the table gets a card (picture, size)
+  with **Tray** and **Pick up** buttons; **Tidy up** puts everything in the tray (4 spots);
+  while holding something: Put in tray / Put back / Open hand
+- **Routines** tab: build step-by-step routines (look, pick up X by touch / gently / firmly,
+  put in tray, put back, put down at x/y, open, home, wait, tidy up), run and save them
+- **Click any object** in the camera picture or the 3D view for the same actions
+- **Voice commands** (mic button, Chrome/Edge, no AI): "pick up the egg", "put the red block
+  in the tray", "put it back", "tidy up", "look", "go home", "stop"
+- **Game controller**: left stick moves, right stick up/down + twist, RT grips, LT opens,
+  A looks, X puts in tray, Y goes home, **B is the emergency stop**
+- Notifications, History, spoken feedback, light/dark theme; **Settings** (gear) switches voice,
+  controller, spoken feedback and the optional **AI assistant** tab on or off
+
+### Grip by touch
+
+Objects slip if the squeeze is too light for their weight (the simulator models
+friction: holding force = friction x total pad force). So the arm lifts with
+1.5 N per finger; if the flex sensors say it slipped, it puts it down and tries
+1.5x harder (2.25, 3.4 ... up to 15 N), then carries it with 30 % to spare. An egg
+or a glass ends up held at about 2 N, a full soda can at about 3 N.
 
 **Pro mode**: the full engineering layout: 3D, camera, assistant, Teleop (x/y/z,
 roll/pitch/yaw, gripper force, flex sensor bars), Plot (flex forces, pose), Raw messages,

@@ -63,8 +63,8 @@
   .rail { background: var(--head); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; }
   .main { position: relative; min-height: 0; display: grid; }
   .grid { display: grid; gap: 4px; padding: 4px; min-height: 0; }
-  body.pro .grid { grid-template-areas: "view chat teleop" "camera chat tabs"; }
-  body.simple .grid { grid-template-areas: "view chat" "camera chat"; }
+  body.pro .grid { grid-template-areas: "view control teleop" "camera control tabs"; }
+  body.simple .grid { grid-template-areas: "view control" "camera control"; }
   body.simple #teleop, body.simple #tabs { display: none; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   body.pro .panel { border-radius: 4px; }
@@ -74,7 +74,7 @@
   .ph .hint { color: var(--muted); font-size: 11.5px; }
   .ph .sp { flex: 1; }
   .pb { flex: 1; min-height: 0; position: relative; }
-  #view { grid-area: view; } #camera { grid-area: camera; } #chat { grid-area: chat; } #teleop { grid-area: teleop; } #tabs { grid-area: tabs; }
+  #view { grid-area: view; } #camera { grid-area: camera; } #control { grid-area: control; } #teleop { grid-area: teleop; } #tabs { grid-area: tabs; }
   canvas { width: 100%; height: 100%; display: block; }
   #c3d { cursor: grab; }
   .overlay { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 1px; font-size: 12px; background: var(--overlay); padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); pointer-events: none; }
@@ -91,6 +91,41 @@
   .cam { position: absolute; inset: 0; display: grid; place-items: center; background: var(--camerabg); }
   .cam img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; cursor: crosshair; }
   .cam .none { color: var(--muted); padding: 10px; text-align: center; }
+  /* control panel: objects / routines / assistant */
+  .ctab { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .ctab.scroll { overflow-y: auto; padding: 10px 12px; gap: 10px; }
+  .objhead { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .objhead .m { margin-left: auto; font-size: 12px; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--sunk); flex-wrap: wrap; }
+  .bar.task { border-color: #9b87f566; background: #9b87f514; }
+  .bar.hold { border-color: #4fd1a566; background: #4fd1a514; }
+  .bar span.t { flex: 1; min-width: 140px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .card { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); overflow: hidden; display: flex; flex-direction: column; }
+  .card img { width: 100%; height: 96px; object-fit: contain; background: var(--camerabg); display: block; }
+  .card .body { padding: 7px 9px; display: flex; flex-direction: column; gap: 4px; flex: 1; }
+  .card .nm { font-weight: 600; text-transform: capitalize; }
+  .card .sz { color: var(--muted); font-size: 11.5px; }
+  .card .acts { display: flex; gap: 5px; margin-top: auto; }
+  .card .acts .btn { flex: 1; padding: 5px 6px; font-size: 12px; }
+  .card.broken { opacity: .55; }
+  .empty { color: var(--muted); text-align: center; padding: 24px 10px; }
+  .routine { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+  .routine .nm { font-weight: 600; flex: 1; }
+  .routine .m { font-size: 11.5px; }
+  .editor { border: 1px solid #9b87f566; border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .editor input[type=text], .editor input[type=number], .editor select { background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+  .steprow { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 8px; background: var(--sunk); border: 1px solid var(--line); }
+  .steprow .n { color: var(--muted); font-family: var(--mono); width: 18px; }
+  .steprow .d { flex: 1; }
+  .steprow .ibtn { width: 24px; height: 24px; }
+  .addrow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .settings { position: fixed; z-index: 75; top: 52px; right: 120px; width: 290px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .settings label { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+  .settings label small { display: block; color: var(--muted); }
+  .settings input { margin-top: 3px; }
+  .ibtn.live { color: var(--ok); }
+  .ibtn.rec { color: #fff; background: var(--bad); animation: blink 1s infinite; }
   /* chat */
   .chat { position: absolute; inset: 0; display: flex; flex-direction: column; }
   .msgs { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; }
@@ -232,8 +267,12 @@
   <div class="seg" role="group" aria-label="Layout"><button data-mode="simple" title="Chat, camera and 3D view">Simple</button><button data-mode="pro" title="All the engineering panels">Pro</button></div>
   <div class="src"><span class="dot" id="dot"></span><span id="src">connecting...</span></div>
   <span class="clock pro-only" id="clock"></span>
+  <button class="ibtn" title="Voice commands: click and speak (e.g. 'put the egg in the tray')" id="voicebtn" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+  <span class="ibtn" title="Game controller" id="padind" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12a4 4 0 0 1 3.9 4.8l-.8 4A2.5 2.5 0 0 1 16.5 18l-2.2-2.5H9.7L7.5 18a2.5 2.5 0 0 1-4.6-1.2l-.8-4A4 4 0 0 1 6 8z"/><path d="M7 11v3M5.5 12.5h3M16 11.5h.01M18 13.5h.01"/></svg></span>
+  <button class="ibtn" title="Spoken feedback" id="speakbtn" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
   <button class="ibtn" title="History: what the arm did" id="histbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="badge" id="histbadge" hidden>0</span></button>
   <button class="ibtn" title="Light / dark theme" id="themebtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  <button class="ibtn" title="Settings" id="setbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
   <button class="ibtn" title="Setup guide" id="helpbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg></button>
   <button class="bigstop" id="topstop" title="Emergency stop: locks the arm until you press Release (Esc)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>STOP</button>
 </div>
@@ -269,9 +308,6 @@
         <div class="overlay" id="poseov">loading robot...</div>
         <div class="hint3d"><span class="simple-only">Click an object &middot; drag to turn &middot; scroll to zoom</span><span class="pro-only">click: object &middot; drag: orbit &middot; shift-drag: pan &middot; wheel: zoom</span></div>
         <div class="quick simple-only">
-          <button class="qbtn" id="q-look" title="Move above the table and take a picture">&#128064; Look</button>
-          <button class="qbtn primary" id="q-tray" hidden title="Put what you're holding in the tray">&#128229; Put in tray</button>
-          <button class="qbtn" id="q-back" hidden title="Put it back where it was">&#8617; Put back</button>
           <button class="qbtn" id="q-open" title="Open the fingers (drops anything held)">&#9995; Open hand</button>
           <button class="qbtn" id="q-home" title="Move back to the starting pose">&#127968; Home</button>
           <button class="qbtn" id="q-reset" title="Put every object back where it started">&#8635; Reset table</button>
@@ -285,12 +321,29 @@
       <div class="pb"><div class="cam"><img id="camimg" alt="Wrist camera. Click an object to act on it." hidden><span class="none" id="camnone">waiting for the camera...</span></div></div>
     </section>
 
-    <section class="panel" id="chat">
-      <div class="ph"><span class="title">Assistant</span><span class="topic pro-only" id="model">AI</span><span class="sp"></span>
-        <button class="ibtn" title="Read replies aloud" id="speakbtn" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
+    <section class="panel" id="control">
+      <div class="ph"><div class="tabs" role="tablist">
+          <button class="on" data-ctab="objects" role="tab">Objects</button>
+          <button data-ctab="routines" role="tab">Routines</button>
+          <button data-ctab="assistant" role="tab" id="assistanttab" hidden>Assistant</button></div>
+        <span class="sp"></span>
+        <span id="chathead" hidden style="display:contents"><span class="topic pro-only" id="model">AI</span>
         <button class="ibtn" title="API key" id="keybtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg></button>
-        <button class="ibtn" title="New conversation" id="newchat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button></div>
-      <div class="pb"><div class="chat">
+        <button class="ibtn" title="New conversation" id="newchat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button></span></div>
+      <div class="pb">
+        <div class="ctab scroll" id="ctab-objects">
+          <div class="bar task" id="taskbar" hidden><span class="spin"></span><span class="t" id="tasktext"></span><button class="btn" id="taskstop">Stop</button></div>
+          <div class="objhead">
+            <button class="qbtn primary" id="o-look" title="Move above the table and take a picture">&#128064; Look</button>
+            <button class="qbtn" id="o-tidy" title="Put everything into the tray, gripping each thing by touch">&#129529; Tidy up</button>
+            <span class="m" id="trayinfo"></span>
+          </div>
+          <div class="bar hold" id="holdbar" hidden><span class="t" id="holdtext"></span>
+            <button class="btn primary" id="h-tray">Put in tray</button><button class="btn" id="h-back">Put back</button><button class="btn" id="h-drop">Open hand</button></div>
+          <div class="cards" id="cards"><div class="empty">Press <b>Look</b> and I'll show you everything on the table.</div></div>
+        </div>
+        <div class="ctab scroll" id="ctab-routines" hidden></div>
+        <div class="ctab" id="ctab-assistant" hidden><div class="chat">
         <div class="keybox" id="keybox" hidden>
           <b>Connect the assistant</b>
           <div id="keysaved" hidden><small><span style="color:var(--ok)">&#10003;</span> <span id="keysrc">A key is saved on this computer.</span></small>
@@ -312,6 +365,7 @@
           <button class="round send" id="send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5l18-8.5L3 3.5v6.6l12 1.9-12 1.9z"/></svg></button>
         </div>
       </div></div>
+      </div>
     </section>
 
     <section class="panel" id="teleop">
@@ -387,6 +441,13 @@
 </div>
 
 <div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="settings" id="settings" hidden role="dialog" aria-label="Settings">
+  <b>Settings</b>
+  <label><input type="checkbox" id="set-voice"><span>Voice commands<small>Click the mic and say things like "pick up the egg" or "tidy up". Free, no AI. Chrome / Edge.</small></span></label>
+  <label><input type="checkbox" id="set-pad"><span>Game controller<small>Xbox / PlayStation controller: sticks move, RT grips, LT opens, B is the emergency stop.</small></span></label>
+  <label><input type="checkbox" id="set-speak"><span>Spoken feedback<small>Say out loud what the arm did.</small></span></label>
+  <label><input type="checkbox" id="set-ai"><span>AI assistant (chat)<small>Talk to Claude in your own words. Needs an API key with credit.</small></span></label>
+</div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
 <div class="modal" id="setup" hidden><div class="setup" role="dialog" aria-labelledby="setuptitle">
   <h2 id="setuptitle">Welcome to Yoru Arm</h2>
@@ -403,6 +464,7 @@
 <div class="lightbox" id="lightbox" hidden><img id="lbimg" alt="Camera picture"></div>
 
 <script src="common.js"></script>
+<script src="controls.js" defer></script>
 <script>
 "use strict";
 const { api, poll, streamer, Viewer3D, fmt, jointMap } = Arm;
@@ -484,7 +546,10 @@ async function activityPoll() {
       const r = await api.activity(actAfter);
       for (const e of r.events || []) {
         addHistory(e);
-        if (!firstActivity && TOAST_KINDS.has(e.kind)) toast(e.level, e.text, e.level === "bad" ? 7000 : 4500);
+        if (!firstActivity && (TOAST_KINDS.has(e.kind) || e.kind === "task")) {
+          toast(e.level, e.text, e.level === "bad" ? 7000 : 4500);
+          if (e.level !== "info") speak(e.text);
+        }
         if (!firstActivity && $("histdrawer").hidden) unseen++;
       }
       actAfter = r.last ?? actAfter;
@@ -539,16 +604,16 @@ function showObjectPopover(o, cx, cy) {
   popTarget = o;
   const p = $("pop");
   const tag = o.broken ? '<span class="tag broken">broken</span>' : o.fragile === true ? '<span class="tag fragile">fragile</span>' : o.fragile === false ? '<span class="tag sturdy">sturdy</span>' : "";
-  const aiOk = chatInfo.available && chatInfo.has_key;
+  const aiOn = store.get("ai", "0") === "1", aiOk = aiOn && chatInfo.available && chatInfo.has_key;
   const aiTip = aiOk ? "" : ' disabled title="Connect the assistant first (key icon in the Assistant panel)"';
   p.innerHTML = `
     <button class="ibtn x" id="popx" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <h4>${esc(o.label)} ${tag}</h4>
     <div class="info">${o.size ? esc(o.size) + " &middot; " : ""}${Math.round(o.x * 100)} cm ahead, ${Math.abs(Math.round(o.y * 100))} cm ${o.y >= 0 ? "left" : "right"}</div>
-    <div class="lbl">Ask the assistant</div>
-    <div class="row"><button class="btn primary wide" data-ai="tray"${aiTip}>Put it in the tray</button><button class="btn" data-ai="what"${aiTip}>What is it?</button></div>
-    <div class="lbl">Or pick it up myself</div>
-    <div class="row"><button class="btn" data-f="2.5" title="2.5 N per finger: eggs, glass">Gently</button><button class="btn" data-f="6" title="6 N per finger: blocks, boxes">Normal</button><button class="btn" data-f="12" title="12 N per finger: cans, bottles">Firmly</button></div>
+    <div class="row"><button class="btn primary wide" data-t="tray" title="Pick it up by touch and put it in the tray">Put in tray</button><button class="btn wide" data-t="pick" title="Pick it up by touch and hold it">Pick up</button></div>
+    <div class="lbl">Or choose the grip <span style="text-transform:none;letter-spacing:0">(by touch finds the lightest grip that holds)</span></div>
+    <div class="row"><button class="btn" data-f="2.5" title="2.5 N per finger">Gently</button><button class="btn" data-f="6" title="6 N per finger">Normal</button><button class="btn" data-f="12" title="12 N per finger">Firmly</button></div>
+    ${aiOn ? `<div class="lbl">Ask the assistant</div><div class="row"><button class="btn wide" data-ai="tray"${aiTip}>Put it in the tray</button><button class="btn" data-ai="what"${aiTip}>What is it?</button></div>` : ""}
     <div class="row"><button class="btn wide" data-go="1" title="Move the gripper above it">Move above it</button></div>`;
   p.hidden = false;
   const w = 270, h = p.offsetHeight;
@@ -559,6 +624,12 @@ function showObjectPopover(o, cx, cy) {
   p.querySelectorAll("[data-ai]").forEach((b) => (b.onclick = () => {
     hidePopover();
     sendChat(b.dataset.ai === "tray" ? `Put the ${o.label} ${where} in the tray.` : `What is the ${o.label} ${where}, and how hard would you grip it?`);
+  }));
+  p.querySelectorAll("[data-t]").forEach((b) => (b.onclick = () => {
+    hidePopover();
+    const steps = [{ do: "pick", target: o.label, grip: "touch" }];
+    if (b.dataset.t === "tray") steps.push({ do: "tray" });
+    if (window.Yoru) Yoru.runTask(`${b.textContent}: ${o.label}`, steps);
   }));
   p.querySelectorAll("[data-f]").forEach((b) => (b.onclick = async () => {
     hidePopover();
@@ -583,9 +654,6 @@ async function quick(body, busyText) {
   if (!r.ok && r.message && r.message !== "done") toast("warn", r.message);
   return r;
 }
-$("q-look").onclick = async () => { const r = await quick({ action: "look" }, "Looking at the table..."); if (r.ok) document.querySelector('[data-cam="look"]').click(); };
-$("q-tray").onclick = () => quick({ action: "tray" });
-$("q-back").onclick = () => quick({ action: "put_back" });
 $("q-open").onclick = () => api.gripper({ action: "open" });
 $("q-home").onclick = () => quick({ action: "home" });
 $("q-reset").onclick = () => api.resetBlocks();
@@ -652,7 +720,8 @@ function setSpeak(on) {
   store.set("speak", on ? "1" : "0");
   $("speakbtn").classList.toggle("active", on);
   $("speakbtn").setAttribute("aria-pressed", on);
-  $("speakbtn").title = on ? "Reading replies aloud (click to mute)" : "Replies are muted (click to read aloud)";
+  $("speakbtn").title = on ? "Spoken feedback is on (click to mute)" : "Spoken feedback is off (click to turn on)";
+  if ($("set-speak")) $("set-speak").checked = on;
   if (!on && window.speechSynthesis) speechSynthesis.cancel();
 }
 if (!window.speechSynthesis) $("speakbtn").hidden = true;
@@ -736,7 +805,7 @@ async function chatPoll() {
       showKeyState(r);
       $("model").textContent = r.model || "AI";
       if (!r.available) { $("keybox").hidden = false; $("keymsg").textContent = r.unavailable_reason; }
-      else if (!r.has_key && $("keybox").dataset.dismissed !== "1" && $("setup").hidden) $("keybox").hidden = false;
+      else if (!r.has_key && $("keybox").dataset.dismissed !== "1" && $("setup").hidden && store.get("ai", "0") === "1") $("keybox").hidden = false;
       if (r.has_key && !$("keybox").hidden && $("keybox").dataset.dismissed !== "0") $("keybox").hidden = true;
       setBusy(!!r.busy);
     } catch (e) { /* server restarting */ }
@@ -826,10 +895,19 @@ function updateSetup() {
   mark("ck-sim", !!(last && last.connected), "The simulation is running.",
        "Start it in a terminal: <code>ros2 launch arm_bringup gazebo.launch.py</code>");
   mark("ck-cam", camOk, "The wrist camera is sending pictures.", "Waiting for the wrist camera picture...");
+  const aiOn = store.get("ai", "0") === "1";
   const ai = chatInfo.available && chatInfo.has_key;
-  mark("ck-ai", ai, "Connected. Try saying “What's on the table?”",
-       chatInfo.available ? null : esc(chatInfo.unavailable_reason || "The assistant isn't installed."));
-  $("ck-ai-row").hidden = ai || !chatInfo.available;
+  $("ck-ai").querySelector("b").textContent = aiOn ? "Assistant connected" : "AI assistant (optional)";
+  if (!aiOn) {
+    $("ck-ai").classList.add("ok"); $("ck-ai").classList.remove("bad");
+    $("ck-ai").querySelector(".st").innerHTML = "&#10003;";
+    $("ck-ai-t").innerHTML = "Switched off. You don't need it: use the Objects cards, Routines, voice or a game controller. Turn it on in Settings when your API account has credit.";
+    $("ck-ai-row").hidden = true;
+  } else {
+    mark("ck-ai", ai, "Connected. Try saying “What's on the table?”",
+         chatInfo.available ? null : esc(chatInfo.unavailable_reason || "The assistant isn't installed."));
+    $("ck-ai-row").hidden = ai || !chatInfo.available;
+  }
 }
 setInterval(updateSetup, 700);
 if (store.get("setupDone", "0") !== "1") setTimeout(openSetup, 600);
@@ -1052,9 +1130,9 @@ $("send2").onclick = async () => {
 // Each mode has its own resizable layout, remembered in localStorage.
 const LAYOUTS = {
   pro: { cols: [1.2, 1.1, 0.9], rows: [1.25, 1],
-         gutters: [["v", "cols", 0, "view", "chat"], ["v", "cols", 1, "chat", "teleop"], ["h", "rows", 0, "view", "camera"], ["h", "rows", 0, "teleop", "tabs"]] },
+         gutters: [["v", "cols", 0, "view", "control"], ["v", "cols", 1, "control", "teleop"], ["h", "rows", 0, "view", "camera"], ["h", "rows", 0, "teleop", "tabs"]] },
   simple: { cols: [1.35, 1], rows: [1.15, 1],
-            gutters: [["v", "cols", 0, "view", "chat"], ["h", "rows", 0, "view", "camera"]] },
+            gutters: [["v", "cols", 0, "view", "control"], ["h", "rows", 0, "view", "camera"]] },
 };
 const grid = $("grid"), main = $("main");
 let layout, gutters = [];
@@ -1224,9 +1302,8 @@ poll((s) => {
   $("topstop").lastChild.textContent = s.estop ? "STOPPED" : "STOP";
   for (const b of document.querySelectorAll("#teleop .btn:not(#stop), .quick .qbtn:not(#q-reset)")) b.disabled = !!s.estop;
   // quick actions follow what the arm is doing
-  $("q-tray").hidden = !s.holding;
-  $("q-back").hidden = !s.can_put_back;
-  for (const id of ["q-look", "q-tray", "q-back", "q-home", "q-open"]) $(id).disabled = !!s.busy || !!s.estop;
+  for (const id of ["q-home", "q-open"]) $(id).disabled = !!s.busy || !!s.estop;
+  if (window.Yoru) Yoru.onState(s);
   const broken = (s.objects || []).filter((o) => o.broken).map((o) => nice(o.name));
   if (mode === "pro") {
     $("poseov").innerHTML =
