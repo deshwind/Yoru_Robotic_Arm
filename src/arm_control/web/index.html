@@ -241,6 +241,9 @@
   @keyframes slide { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
   /* click-to-pick popover */
   .pop { position: fixed; z-index: 70; width: 270px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 8px; animation: pop .15s ease-out; }
+  .scenepop { width: 320px; }
+  .scenepop .kinds { display: flex; flex-wrap: wrap; gap: 5px; }
+  .scenepop .kinds .btn { text-transform: capitalize; font-size: 12px; padding: 4px 8px; }
   .pop h4 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; text-transform: capitalize; }
   .pop .tag { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 10px; text-transform: uppercase; letter-spacing: .5px; }
   .tag.fragile { background: #f2667a26; color: var(--bad); } .tag.sturdy { background: #4fd1a526; color: var(--ok); } .tag.broken { background: var(--deep); color: var(--muted); }
@@ -337,7 +340,8 @@
         <div class="quick simple-only">
           <button class="qbtn" id="q-open" title="Open the fingers (drops anything held)">&#9995; Open hand</button>
           <button class="qbtn" id="q-home" title="Move back to the starting pose">&#127968; Home</button>
-          <button class="qbtn" id="q-reset" title="Put every object back where it started">&#8635; Reset table</button>
+          <button class="qbtn" id="q-reset" title="Put every object back where it started (and take away added ones)">&#8635; Reset table</button>
+          <button class="qbtn" id="q-scene" title="Add, remove or shuffle the objects on the table">&#10133; Objects</button>
         </div></div>
     </section>
 
@@ -484,6 +488,7 @@
   <label><input type="checkbox" id="set-ai"><span>AI assistant (chat)<small>Talk to Claude in your own words. Needs an API key with credit.</small></span></label>
 </div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
+<div class="pop scenepop" id="scenepop" hidden role="dialog" aria-label="Objects on the table"></div>
 <div class="modal" id="setup" hidden><div class="setup" role="dialog" aria-labelledby="setuptitle">
   <h2 id="setuptitle">Welcome to Yoru Arm</h2>
   <p>Three quick checks and you're ready. This updates by itself.</p>
@@ -512,6 +517,16 @@ let last = null; // latest /api/state
 let chatInfo = { available: false, has_key: false };
 let sceneInfo = {};
 api.scene().then((sc) => { for (const o of sc || []) sceneInfo[o.name] = o; }).catch(() => {});
+let sceneVersion = 0;
+async function sceneChanged(v) { // scene editor added / removed something: reload the object list
+  if (v === sceneVersion) return;
+  sceneVersion = v;
+  const sc = await api.scene().catch(() => null);
+  if (!Array.isArray(sc)) return;
+  sceneInfo = {};
+  for (const o of sc) sceneInfo[o.name] = o;
+  if (viewer) viewer.setScene(sc);
+}
 const nice = (name) => (sceneInfo[name] && sceneInfo[name].label) || name.replace("_", " ");
 
 // ======================================================= mode + theme ====
@@ -604,7 +619,7 @@ function sfx(kind, level) {
 
 // =========================================================== history ====
 let actAfter = 0, unseen = 0, firstActivity = true;
-const TOAST_KINDS = new Set(["picked", "placed", "pick_failed", "broken", "stopped", "reset", "handover", "handed_over"]);
+const TOAST_KINDS = new Set(["picked", "placed", "pick_failed", "broken", "stopped", "reset", "handover", "handed_over", "scene"]);
 function addHistory(e) {
   const h = $("history");
   if (h.firstElementChild && h.firstElementChild.classList.contains("m")) h.innerHTML = "";
@@ -715,7 +730,7 @@ function showObjectPopover(o, cx, cy) {
     <div class="lbl">Or choose the grip <span style="text-transform:none;letter-spacing:0">(by touch finds the lightest grip that holds)</span></div>
     <div class="row"><button class="btn" data-f="2.5" title="2.5 N per finger">Gently</button><button class="btn" data-f="6" title="6 N per finger">Normal</button><button class="btn" data-f="12" title="12 N per finger">Firmly</button></div>
     ${aiOn ? `<div class="lbl">Ask the assistant</div><div class="row"><button class="btn wide" data-ai="tray"${aiTip}>Put it in the tray</button><button class="btn" data-ai="what"${aiTip}>What is it?</button></div>` : ""}
-    <div class="row"><button class="btn wide" data-go="1" title="Move the gripper above it">Move above it</button></div>`;
+    <div class="row"><button class="btn wide" data-go="1" title="Move the gripper above it">Move above it</button>${o.name ? '<button class="btn" data-rm="1" title="Take it off the table (Reset table brings it back)">Remove</button>' : ""}</div>`;
   p.hidden = false;
   const w = 270, h = p.offsetHeight;
   p.style.left = Math.min(window.innerWidth - w - 10, Math.max(10, cx + 12)) + "px";
@@ -738,6 +753,11 @@ function showObjectPopover(o, cx, cy) {
     const r = await api.skill({ action: "pick_at", x: o.x, y: o.y, force_n: +b.dataset.f });
     if (!r.ok && r.message !== "done") toast("warn", r.message);
   }));
+  if (o.name) p.querySelector("[data-rm]").onclick = async () => {
+    hidePopover();
+    const r = await api.post("/api/scene/remove", { name: o.name });
+    if (!r.ok) toast("warn", r.message);
+  };
   p.querySelector("[data-go]").onclick = () => {
     hidePopover();
     inputs.x.set(o.x); inputs.y.set(o.y); inputs.z.set(0.18); inputs.roll.set(0); inputs.pitch.set(0); inputs.yaw.set(0);
@@ -758,6 +778,34 @@ async function quick(body, busyText) {
 $("q-open").onclick = () => api.gripper({ action: "open" });
 $("q-home").onclick = () => quick({ action: "home" });
 $("q-reset").onclick = () => api.resetBlocks();
+// ======================================================= scene editor ====
+$("q-scene").onclick = async (e) => {
+  e.stopPropagation();
+  const p = $("scenepop");
+  if (!p.hidden) { p.hidden = true; return; }
+  const kinds = await api.sceneKinds().catch(() => []);
+  const rgb = (c) => `rgb(${c.map((v) => Math.round(v * 255)).join(",")})`;
+  p.innerHTML = `<b>Objects on the table</b>
+    <div class="lbl">Add one (it goes to a free spot)</div>
+    <div class="kinds">${kinds.map((k) => `<button class="btn chipbtn" data-kind="${esc(k.kind)}" title="${esc(k.label)}${k.fragile ? " (breaks if squeezed too hard)" : ""}"><i style="background:${rgb(k.color)}"></i>${esc(k.label)}</button>`).join("")}</div>
+    <div style="font-size:11.5px;color:var(--muted)">To take one away, click it in the 3D view and choose Remove.</div>
+    <div class="row"><button class="btn wide" id="sc-shuffle" title="Move everything to new random places">&#128256; Shuffle</button><button class="btn wide" id="sc-reset" title="The starting table: added objects go, removed ones come back">&#8635; Reset table</button></div>`;
+  p.hidden = false;
+  const r = $("q-scene").getBoundingClientRect();
+  p.style.left = Math.max(10, Math.min(window.innerWidth - 330, r.left)) + "px";
+  p.style.top = Math.max(56, r.top - p.offsetHeight - 8) + "px";
+  p.querySelectorAll("[data-kind]").forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    const res = await api.post("/api/scene/add", { kind: b.dataset.kind });
+    b.disabled = false;
+    if (!res.ok) toast("warn", res.message);
+  }));
+  $("sc-shuffle").onclick = async () => { const res = await api.post("/api/scene/shuffle"); if (!res.ok) toast("warn", res.message); };
+  $("sc-reset").onclick = () => { p.hidden = true; api.resetBlocks(); };
+};
+document.addEventListener("pointerdown", (e) => {
+  if (!$("scenepop").hidden && !e.target.closest("#scenepop, #q-scene")) $("scenepop").hidden = true;
+});
 
 // ============================================================== chat ====
 const SUGGESTIONS = [
@@ -1404,6 +1452,7 @@ poll((s) => {
   for (const b of document.querySelectorAll("#teleop .btn:not(#stop), .quick .qbtn:not(#q-reset)")) b.disabled = !!s.estop;
   // quick actions follow what the arm is doing
   for (const id of ["q-home", "q-open"]) $(id).disabled = !!s.busy || !!s.estop;
+  if (s.scene_version !== undefined) sceneChanged(s.scene_version);
   if (window.Yoru) Yoru.onState(s);
   const broken = (s.objects || []).filter((o) => o.broken).map((o) => nice(o.name));
   if (mode === "pro") {

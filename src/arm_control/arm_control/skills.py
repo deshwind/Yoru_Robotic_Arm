@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import os
 import threading
 import time
@@ -44,6 +45,11 @@ HANDOVER_POSE = (0.38, -0.12, 0.26)  # in front of the arm, where a person can r
 GRIP_FRICTION = 1.0  # assumed pad friction, for the rough weight estimate (matches the simulator)
 MAX_GRIP_WIDTH = 0.074  # widest thing the fingers can get around (80 mm open, minus margin)
 CAMERA = "/wrist_camera"
+
+
+def memory_key(label: str) -> str:
+    """'egg 2' learns and uses the same grip as 'egg'."""
+    return re.sub(r" \d+$", "", label or "")
 
 
 class RobotSkills:
@@ -162,6 +168,7 @@ class RobotSkills:
             return
         failed = [t["force_n"] for t in tries if not t["held"]]
         held = [t["force_n"] for t in tries if t["held"]]
+        label = memory_key(label)
         m = self.memory.get(label, {"picks": 0})
         m["picks"] = m.get("picks", 0) + 1
         m["hold_force_n"] = round(held[-1] if held else hold_force, 2)
@@ -315,7 +322,7 @@ class RobotSkills:
 
     def _grip_by_touch(self, x, y, z, yaw):
         """See _touch(); starts from the force that worked last time for this object, if any."""
-        mem = self.memory.get(getattr(self, "_picking_label", None) or "")
+        mem = self.memory.get(memory_key(getattr(self, "_picking_label", None) or ""))
         return self._touch(x, y, z, yaw, start=mem.get("hold_force_n", 1.5) if mem else 1.5)
 
     def _touch(self, x, y, z, yaw, start=1.5):

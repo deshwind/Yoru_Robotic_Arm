@@ -47,7 +47,7 @@
     </model>
 
     <model name="red_block">
-      <pose>0.3 -0.24 0.7700 0 0 0.0</pose>
+      <pose>0.3000 -0.2400 0.7700 0 0 0.0000</pose>
       <link name="link">
         <inertial><mass>0.05</mass>
           <inertia><ixx>1.333e-05</ixx><iyy>1.333e-05</iyy><izz>1.333e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -63,7 +63,7 @@
       </link>
     </model>
     <model name="green_block">
-      <pose>0.42 -0.2 0.7700 0 0 0.35</pose>
+      <pose>0.4200 -0.2000 0.7700 0 0 0.3500</pose>
       <link name="link">
         <inertial><mass>0.05</mass>
           <inertia><ixx>1.333e-05</ixx><iyy>1.333e-05</iyy><izz>1.333e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -79,7 +79,7 @@
       </link>
     </model>
     <model name="blue_block">
-      <pose>0.3 0.2 0.7700 0 0 -0.2</pose>
+      <pose>0.3000 0.2000 0.7700 0 0 -0.2000</pose>
       <link name="link">
         <inertial><mass>0.05</mass>
           <inertia><ixx>1.333e-05</ixx><iyy>1.333e-05</iyy><izz>1.333e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -95,7 +95,7 @@
       </link>
     </model>
     <model name="glass">
-      <pose>0.3 -0.09 0.7950 0 0 0.0</pose>
+      <pose>0.3000 -0.0900 0.7950 0 0 0.0000</pose>
       <link name="link">
         <inertial><mass>0.12</mass>
           <inertia><ixx>1.045e-04</ixx><iyy>1.045e-04</iyy><izz>4.704e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -112,7 +112,7 @@
       <plugin name="fragile_glass" filename="libarm_fragile.so"><break_force>6.0</break_force><robot_model>learn_arm</robot_model><broken_color>0.30 0.26 0.26 1</broken_color></plugin>
     </model>
     <model name="egg">
-      <pose>0.42 -0.04 0.7775 0 0 0.0</pose>
+      <pose>0.4200 -0.0400 0.7775 0 0 0.0000</pose>
       <link name="link">
         <inertial><mass>0.06</mass>
           <inertia><ixx>2.143e-05</ixx><iyy>2.143e-05</iyy><izz>1.261e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -129,7 +129,7 @@
       <plugin name="fragile_egg" filename="libarm_fragile.so"><break_force>3.5</break_force><robot_model>learn_arm</robot_model><broken_color>0.30 0.26 0.26 1</broken_color></plugin>
     </model>
     <model name="sponge">
-      <pose>0.3 0.06 0.7675 0 0 0.0</pose>
+      <pose>0.3000 0.0600 0.7675 0 0 0.0000</pose>
       <link name="link">
         <inertial><mass>0.02</mass>
           <inertia><ixx>5.417e-06</ixx><iyy>1.021e-05</iyy><izz>1.154e-05</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>
@@ -145,7 +145,7 @@
       </link>
     </model>
     <model name="can">
-      <pose>0.42 0.1 0.8075 0 0 0.0</pose>
+      <pose>0.4200 0.1000 0.8075 0 0 0.0000</pose>
       <link name="link">
         <inertial><mass>0.35</mass>
           <inertia><ixx>4.810e-04</ixx><iyy>4.810e-04</iyy><izz>1.906e-04</izz><ixy>0</ixy><ixz>0</ixz><iyz>0</iyz></inertia>

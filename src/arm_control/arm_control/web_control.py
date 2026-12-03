@@ -70,6 +70,7 @@ import io
 import json
 import math
 import os
+import random
 import signal
 import subprocess
 import threading
@@ -91,6 +92,7 @@ from trajectory_msgs.msg import JointTrajectory
 from arm_control.arm_client import TABLE_HEIGHT
 from arm_control.arm_client import Cancelled
 from arm_control.skills import RobotSkills
+from arm_control import scene_objects
 
 try:  # the chat needs the `anthropic` package (pip install anthropic)
     from arm_control.agent import MODEL, ArmAgent
@@ -192,6 +194,9 @@ class WebControlNode(Node):
         self.declare_parameter("port", 8080)
         self.declare_parameter("max_speed", 1.2)  # rad/s, fastest any joint may move
         self.scene = load_scene()
+        # the starting objects: reset brings exactly these back (scene editor)
+        self._default_scene = [dict(o) for o in self.scene]
+        self._scene_version = 0
 
         self._lock = threading.Lock()
         self._q = None  # latest arm joint positions (radians)
@@ -244,6 +249,11 @@ class WebControlNode(Node):
             self._get_state = self.create_client(GetEntityState, "/gazebo/get_entity_state", callback_group=cb)
             self._set_state = self.create_client(SetEntityState, "/gazebo/set_entity_state", callback_group=cb)
             self._GetReq, self._SetReq = GetEntityState.Request, SetEntityState.Request
+            from gazebo_msgs.srv import DeleteEntity, SpawnEntity
+
+            self._spawn = self.create_client(SpawnEntity, "/spawn_entity", callback_group=cb)
+            self._delete = self.create_client(DeleteEntity, "/delete_entity", callback_group=cb)
+            self._SpawnReq, self._DeleteReq = SpawnEntity.Request, DeleteEntity.Request
             self.create_timer(0.2, self._poll_blocks, callback_group=cb)
         except ImportError:
             pass
@@ -331,6 +341,7 @@ class WebControlNode(Node):
             "pose": None,
             "gripper": None,
             "objects": [{"name": n, "broken": n in broken, **b} for n, b in sorted(blocks.items())],
+            "scene_version": self._scene_version,
             "demo": {"running": self._demo_running(), "log": list(self._demo_log)},
             "detections": [{**d.summary(), "label": self.object_label(d.x, d.y)}
                            for d in self.skills.detections.values()],
@@ -475,19 +486,159 @@ class WebControlNode(Node):
             self._grip_pub.publish(gripper_open_cmd(2000 * GRIPPER_OPEN))
             time.sleep(1.0)
             self.skills.held = None
+        # scene editor: take away what was added, bring back what was removed
+        defaults = {o["name"]: o for o in self._default_scene}
+        for o in list(self.scene):
+            if o["name"] not in defaults:
+                self._remove_entity(o["name"])
+        present = {o["name"] for o in self.scene}
         for name, b in starts.items():
-            req = self._SetReq()
-            req.state.name = name
-            req.state.reference_frame = "world"
-            pos, ori = req.state.pose.position, req.state.pose.orientation
-            pos.x, pos.y, pos.z = b["x"], b["y"], b["z"] + TABLE_HEIGHT + 0.002
-            ori.x, ori.y, ori.z, ori.w = b["q"]
-            self._set_state.call_async(req)
+            if name not in defaults:
+                continue
+            if name not in present:
+                yaw = math.atan2(2 * b["q"][3] * b["q"][2], 1 - 2 * b["q"][2] ** 2)
+                self._spawn_entity(defaults[name].get("kind", name), name, b["x"], b["y"], yaw, defaults[name]["label"])
+                continue
+            self._set_pose(name, b["x"], b["y"], b["z"], b["q"])
+        with self._lock:
+            self.scene = [dict(o) for o in self._default_scene]
+            self._scene_version += 1
         self.skills.mend_objects()
+        self.skills.moves.clear()
         self.skills.held, self.skills.detections = None, {}
         self._zone_used = {}
         self._log("reset", "info", "Table reset: every object back in its place")
-        return 200, {"ok": True, "message": f"reset {len(starts)} objects"}
+        return 200, {"ok": True, "message": f"reset {len(defaults)} objects"}
+
+    # ---- scene editor -----------------------------------------------------
+    def _wait(self, fut, timeout=5.0):
+        end = time.monotonic() + timeout
+        while not fut.done() and time.monotonic() < end:
+            time.sleep(0.02)
+        return fut.result() if fut.done() else None
+
+    def _set_pose(self, name, x, y, z, q):
+        req = self._SetReq()
+        req.state.name = name
+        req.state.reference_frame = "world"
+        pos, ori = req.state.pose.position, req.state.pose.orientation
+        pos.x, pos.y, pos.z = x, y, z + TABLE_HEIGHT + 0.002
+        ori.x, ori.y, ori.z, ori.w = q
+        self._set_state.call_async(req)
+
+    def _spawn_entity(self, kind, name, x, y, yaw, label):
+        req = self._SpawnReq(name=name, xml=scene_objects.spawn_xml(kind, name, x, y, yaw), reference_frame="world")
+        res = self._wait(self._spawn.call_async(req))
+        if res is None or not res.success:
+            raise RuntimeError(f"Gazebo couldn't add it: {getattr(res, 'status_message', 'no answer')}")
+        h = scene_objects.height(scene_objects.KINDS[kind])
+        with self._lock:
+            self.scene = self.scene + [scene_objects.scene_entry(kind, name, label)]
+            # known at once (the pose poll takes a moment), so the next free spot avoids it
+            self._blocks[name] = {"x": x, "y": y, "z": h / 2, "q": [0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)]}
+            self._scene_version += 1
+
+    def _remove_entity(self, name):
+        res = self._wait(self._delete.call_async(self._DeleteReq(name=name)))
+        with self._lock:
+            self.scene = [o for o in self.scene if o["name"] != name]
+            self._blocks.pop(name, None)
+            if not any(o["name"] == name for o in self._default_scene):
+                self._block_start.pop(name, None)
+            self._scene_version += 1
+        if name in self.skills.broken:
+            self.skills.broken.remove(name)
+        return res is not None and res.success
+
+    def _scene_check(self):
+        """Common checks for changing the table: E-stop, busy, Gazebo there."""
+        blocked = self._blocked()
+        if blocked:
+            return blocked
+        if getattr(self, "_spawn", None) is None or not self._spawn.service_is_ready():
+            return 503, {"ok": False, "message": "the simulator isn't running"}
+        if self._task.get("running") or self._demo_running():
+            return 409, {"ok": False, "message": "wait until the arm has finished"}
+        return None
+
+    def _taken_spots(self, skip=()):
+        with self._lock:
+            blocks, scene = dict(self._blocks), list(self.scene)
+        out = []
+        for o in scene:
+            b = blocks.get(o["name"])
+            if b and o["name"] not in skip:
+                kind = o.get("kind", o["name"])
+                r = scene_objects.footprint(scene_objects.KINDS[kind]) if kind in scene_objects.KINDS else 0.04
+                out.append((b["x"], b["y"], r))
+        return out
+
+    def api_scene_kinds(self):
+        return 200, scene_objects.catalogue()
+
+    def api_scene_add(self, body):
+        bad = self._scene_check()
+        if bad:
+            return bad
+        kind = str(body.get("kind", ""))
+        if kind not in scene_objects.KINDS:
+            return 400, {"ok": False, "message": f"kind must be one of {sorted(scene_objects.KINDS)}"}
+        if len(self.scene) >= 14:
+            return 409, {"ok": False, "message": "the table is full (14 objects); remove something first"}
+        if "x" in body and "y" in body:
+            x, y = float(body["x"]), float(body["y"])
+        else:
+            spot = scene_objects.free_spot(kind, self._taken_spots())
+            if spot is None:
+                return 409, {"ok": False, "message": "no free space on the table; remove or shuffle something first"}
+            x, y = spot
+        name, label = scene_objects.unique_name(kind, [o["name"] for o in self.scene])
+        yaw = random.uniform(-0.6, 0.6) if scene_objects.KINDS[kind]["shape"] == "box" else 0.0
+        try:
+            self._spawn_entity(kind, name, x, y, yaw, label)
+        except RuntimeError as e:
+            return 500, {"ok": False, "message": str(e)}
+        self.skills.detections = {}
+        self._log("scene", "info", f"Added a {label} to the table")
+        return 200, {"ok": True, "message": f"added the {label}", "name": name}
+
+    def api_scene_remove(self, body):
+        bad = self._scene_check()
+        if bad:
+            return bad
+        name = str(body.get("name", ""))
+        info = next((o for o in self.scene if o["name"] == name), None)
+        if info is None:
+            return 404, {"ok": False, "message": f"no object called {name!r}"}
+        if self.skills.arm.grip_state.get("grasped") == name:
+            return 409, {"ok": False, "message": f"I'm holding the {info['label']}; put it down first"}
+        self._remove_entity(name)
+        self.skills.detections = {}
+        self.skills.moves = [m for m in self.skills.moves if m.get("label") != info["label"]]
+        self._log("scene", "info", f"Took the {info['label']} off the table")
+        return 200, {"ok": True, "message": f"removed the {info['label']}"}
+
+    def api_scene_shuffle(self, _body):
+        bad = self._scene_check()
+        if bad:
+            return bad
+        held = self.skills.arm.grip_state.get("grasped") or ""
+        objs = [o for o in self.scene if o["name"] != held and o.get("kind", o["name"]) in scene_objects.KINDS]
+        spots = scene_objects.shuffle_spots([o.get("kind", o["name"]) for o in objs])
+        if any(p is None for p in spots):
+            return 409, {"ok": False, "message": "too many objects to shuffle without them touching; remove one first"}
+        moved = 0
+        for o, (x, y) in zip(objs, spots):
+            box = scene_objects.KINDS[o.get("kind", o["name"])]["shape"] == "box"
+            yaw = random.uniform(-math.pi, math.pi) if box else 0.0
+            self._set_pose(o["name"], x, y, 0.0, [0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)])
+            moved += 1
+        self.skills.detections = {}
+        self._zone_used = {}
+        self.skills.tray_used = [None] * len(self.skills.tray_used)  # it may have taken things out of the tray
+        self.skills.moves.clear()  # nothing left to undo: everything moved
+        self._log("scene", "info", f"Shuffled {moved} object(s) to new places")
+        return 200, {"ok": True, "message": f"shuffled {moved} object(s)"}
 
     def api_demo(self, body):
         if str(body.get("action", "start")) == "stop":
@@ -1149,7 +1300,7 @@ class WebControlNode(Node):
 
 def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
     routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics, "/api/robot": node.api_robot,
-                  "/api/scene": node.api_scene}
+                  "/api/scene": node.api_scene, "/api/scene/kinds": node.api_scene_kinds}
     images = {"/api/camera.jpg": node.camera_jpeg, "/api/camera/annotated.jpg": node.annotated_jpeg}
     routes_post = {
         "/api/pose": node.api_pose, "/api/joints": node.api_joints, "/api/stop": node.api_stop,
@@ -1163,6 +1314,8 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/task": node.api_task, "/api/task/stop": node.api_task_stop,
         "/api/record": node.api_record, "/api/settings": node.api_settings, "/api/project": node.api_project,
         "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
+        "/api/scene/add": node.api_scene_add, "/api/scene/remove": node.api_scene_remove,
+        "/api/scene/shuffle": node.api_scene_shuffle,
     }
 
     class Handler(BaseHTTPRequestHandler):

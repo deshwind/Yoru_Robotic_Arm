@@ -1,6 +1,7 @@
 [
  {
   "name": "red_block",
+  "kind": "red_block",
   "label": "red wooden block",
   "shape": "box",
   "size": [
@@ -20,6 +21,7 @@
  },
  {
   "name": "green_block",
+  "kind": "green_block",
   "label": "green wooden block",
   "shape": "box",
   "size": [
@@ -39,6 +41,7 @@
  },
  {
   "name": "blue_block",
+  "kind": "blue_block",
   "label": "blue wooden block",
   "shape": "box",
   "size": [
@@ -58,6 +61,7 @@
  },
  {
   "name": "glass",
+  "kind": "glass",
   "label": "drinking glass",
   "shape": "cylinder",
   "size": [
@@ -76,6 +80,7 @@
  },
  {
   "name": "egg",
+  "kind": "egg",
   "label": "egg",
   "shape": "cylinder",
   "size": [
@@ -94,6 +99,7 @@
  },
  {
   "name": "sponge",
+  "kind": "sponge",
   "label": "kitchen sponge",
   "shape": "box",
   "size": [
@@ -113,6 +119,7 @@
  },
  {
   "name": "can",
+  "kind": "can",
   "label": "soda can",
   "shape": "cylinder",
   "size": [

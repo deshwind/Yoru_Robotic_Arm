@@ -32,6 +32,7 @@
     stop: () => post("/api/stop"),
     resetBlocks: () => post("/api/reset_blocks"),
     scene: () => getJSON("/api/scene"),
+    sceneKinds: () => getJSON("/api/scene/kinds"),
     chat: (after) => getJSON(`/api/chat?after=${after}`),
     chatSend: (text) => post("/api/chat", { text }),
     chatStop: () => post("/api/chat/stop"),
@@ -437,6 +438,17 @@
       const t = (tz - a[2]) / (b[2] - a[2]);
       if (t < 0) return null;
       return { x: a[0] + t * (b[0] - a[0]) - this.state.baseT[12], y: a[1] + t * (b[1] - a[1]) - this.state.baseT[13] };
+    }
+
+    /** The objects changed (scene editor): new shapes, and any meshes not loaded yet. */
+    async setScene(list) {
+      const scene = {};
+      for (const o of list) scene[o.name] = o;
+      await Promise.all(list.filter((o) => o.mesh && !this.meshes[o.mesh]).map(async (o) => {
+        const parts = await (await fetch(o.mesh)).json();
+        this.meshes[o.mesh] = parts.map((p) => ({ buf: this.upload(p), color: p.color }));
+      }));
+      this.scene = scene;
     }
 
     /** The table object under a click, or null. Picks the nearest object centre on screen. */

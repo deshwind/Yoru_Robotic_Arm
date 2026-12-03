@@ -134,6 +134,7 @@ private:
         bool first = (l1 == finger);
         if (!first && l2 != finger) continue;
         auto other = first ? l2 : l1;
+        if (!other || !other->GetModel()) continue;  // an object being deleted (scene editor)
         if (other->GetModel() == model_) continue;  // finger touching its own robot
         for (int k = 0; k < c->count; ++k) {
           sum[f] += first ? c->wrench[k].body1Force : c->wrench[k].body2Force;

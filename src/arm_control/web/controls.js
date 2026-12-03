@@ -103,7 +103,7 @@
     for (const d of dets) {
       const name = d.label || `${d.color} object`;
       const isBroken = broken.has(d.label);
-      const m = mem[d.label];
+      const m = mem[(d.label || "").replace(/ \d+$/, "")]; // "egg 2" shares what was learned about eggs
       const learned = m ? `<span class="mem" title="Learned from ${m.picks} pick(s): it held with ${m.hold_force_n} N, so the next pick starts there. Weight ${m.weight_note === "under" ? "is under" : "is about"} ${m.weight_g} g (from how hard it had to squeeze).">&#129504; ${m.hold_force_n} N grip &middot; ${m.weight_note === "under" ? "&lt;" : "~"}${m.weight_g} g</span>` : "";
       // things it could go on top of: other objects with a flat top
       const bases = dets.filter((o) => o !== d && o.label && (o.shape === "box" || o.width >= 0.06) && !broken.has(o.label));

@@ -103,6 +103,7 @@ private:
       bool we_are_1 = (l1 == link_);
       if (!we_are_1 && l2 != link_) continue;
       auto other = we_are_1 ? l2 : l1;
+      if (!other || !other->GetModel()) continue;  // an object being deleted (scene editor)
       if (other->GetModel()->GetName() != robot_) continue;
       int i = 0;
       while (i < n && links[i] != other) ++i;
