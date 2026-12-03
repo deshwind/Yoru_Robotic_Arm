@@ -17,10 +17,15 @@
 //
 // 3. SLIPPING. Friction can only carry so much: two pads squeezing with
 //    F_left + F_right newtons hold at most  grip_friction * (F_left + F_right).
-//    If that is less than the object's weight, the object is not locked (or is
-//    let go if already held): it slips out. Its name goes out on /gripper/slipped.
+//    If that is less than the load on the object (its weight, plus anyone
+//    pulling on it), the object is not locked (or is let go if already held):
+//    it slips out. Its name goes out on /gripper/slipped. That's also how a
+//    hand-over works: pull on a held object and it slides out of the fingers.
 //    That makes "how hard do I need to squeeze?" a real question the grip
 //    controller can answer by touch.
+//    /gripper/pull [fx, fy, fz, seconds] pushes on the held object (world
+//    frame) for a while: the simulator's stand-in for a person taking it.
+//    /gripper/load reports [load_N, grip_N] ~100 times a second.
 //
 // Usage (in the URDF):
 //   <gazebo>
@@ -36,6 +41,7 @@
 #include <cmath>
 #include <functional>
 #include <map>
+#include <mutex>
 #include <memory>
 #include <string>
 #include <vector>
@@ -89,6 +95,15 @@ public:
     latched.transient_local();
     grasp_pub_ = ros_->create_publisher<std_msgs::msg::String>("/gripper/grasped", latched);
     slip_pub_ = ros_->create_publisher<std_msgs::msg::String>("/gripper/slipped", 10);
+    // [load_N, grip_N]: what the held object pulls with vs what friction can hold
+    load_pub_ = ros_->create_publisher<std_msgs::msg::Float64MultiArray>("/gripper/load", 10);
+    pull_sub_ = ros_->create_subscription<std_msgs::msg::Float64MultiArray>(
+      "/gripper/pull", 10, [this](const std_msgs::msg::Float64MultiArray::SharedPtr msg) {
+        if (msg->data.size() < 4) return;
+        std::lock_guard<std::mutex> lock(pull_mutex_);
+        pull_ = ignition::math::Vector3d(msg->data[0], msg->data[1], msg->data[2]);
+        pull_seconds_ = msg->data[3];
+      });
     PublishGrasped("");
 
     update_ = gazebo::event::Events::ConnectWorldUpdateEnd(std::bind(&GripperSim::OnUpdate, this));
@@ -141,6 +156,9 @@ private:
       std_msgs::msg::Float64MultiArray msg;
       msg.data = {force_acc_[0] / force_n_, force_acc_[1] / force_n_};
       flex_pub_->publish(msg);
+      std_msgs::msg::Float64MultiArray load;
+      load.data = {attached_ ? load_ : 0.0, grip_friction_ * squeeze_};
+      load_pub_->publish(load);
       force_acc_[0] = force_acc_[1] = 0.0;
       force_n_ = 0;
     }
@@ -154,7 +172,11 @@ private:
         Detach();
         return;
       }
-      // too little squeeze for its weight: it slips out
+      ApplyPull();
+      // Load the weld carries (weight + pulls), smoothed over ~50 ms so the jolts
+      // of normal arm motion don't count. Too little squeeze for it: it slips out.
+      double now_load = joint_->GetForceTorque(0u).body2Force.Length();
+      if (std::isfinite(now_load)) load_ = 0.98 * load_ + 0.02 * now_load;
       slip_steps_ = Holds(attached_) ? 0 : slip_steps_ + 1;
       if (slip_steps_ > 40) {
         std_msgs::msg::String msg;
@@ -178,11 +200,27 @@ private:
     }
   }
 
+  // A pending /gripper/pull: push on the held object until its time is up
+  void ApplyPull()
+  {
+    double now = world_->SimTime().Double();
+    {
+      std::lock_guard<std::mutex> lock(pull_mutex_);
+      if (pull_seconds_ > 0) {
+        pull_force_ = pull_;
+        pull_until_ = now + pull_seconds_;
+        pull_seconds_ = 0;
+      }
+    }
+    if (now < pull_until_) attached_->AddForce(pull_force_);
+  }
+
   // Can friction from the current squeeze carry this object's weight?
   bool Holds(const gazebo::physics::LinkPtr & object) const
   {
     double weight = object->GetInertial()->Mass() * 9.81;
-    return grip_friction_ * squeeze_ >= weight;
+    double load = (object == attached_) ? std::max(weight, load_) : weight;
+    return grip_friction_ * squeeze_ >= load;
   }
 
   void Attach(gazebo::physics::LinkPtr object)
@@ -196,6 +234,8 @@ private:
     joint_->SetUpperLimit(0, 0);
     joint_->SetLowerLimit(0, 0);
     joint_->Init();
+    joint_->SetProvideFeedback(true);  // so we can feel the load it carries
+    load_ = object->GetInertial()->Mass() * 9.81;
     for (int f = 0; f < 2; ++f) grip_pos_[f] = fingers_[f]->Position(0);
     attached_ = object;
     PublishGrasped(object->GetModel()->GetName());
@@ -223,8 +263,14 @@ private:
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr flex_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr grasp_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr slip_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr load_pub_;
+  rclcpp::Subscription<std_msgs::msg::Float64MultiArray>::SharedPtr pull_sub_;
+  std::mutex pull_mutex_;
+  ignition::math::Vector3d pull_, pull_force_;
+  double pull_seconds_ = 0.0, pull_until_ = 0.0;
   double grip_friction_ = 1.0;
   double squeeze_ = 0.0;
+  double load_ = 0.0;
   int slip_steps_ = 0;
   double force_acc_[2] = {0.0, 0.0};
   int force_n_ = 0;

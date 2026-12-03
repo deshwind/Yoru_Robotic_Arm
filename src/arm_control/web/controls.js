@@ -41,6 +41,10 @@
       case "tidy": return "Tidy up (everything into the tray)";
       case "sort": return "Sort by colour";
       case "grip": return `Grip with ${st.force_n} N`;
+      case "stack": return `Stack the ${st.target === "any" ? "next thing" : st.target} on the ${st.on}`;
+      case "tower": return "Build a tower with the blocks";
+      case "handover": return st.target ? `Hand me the ${st.target}` : "Hand it to me";
+      case "undo": return "Undo the last move";
       case "move": return `Move to ${Math.round(st.x * 100)}, ${Math.round(st.y * 100)}, ${Math.round(st.z * 100)} cm` + (st.yaw ? `, twisted ${Math.round(st.yaw)}\u00b0` : "");
       default: return st.do;
     }
@@ -61,6 +65,13 @@
   $("o-look").onclick = async () => { if (await runTask("Look", [{ do: "look" }])) document.querySelector('[data-cam="look"]').click(); };
   $("o-tidy").onclick = () => runTask("Tidy up", [{ do: "tidy" }]);
   $("o-sort").onclick = () => runTask("Sort by colour", [{ do: "sort" }]);
+  $("o-tower").onclick = () => runTask("Build a tower", [{ do: "tower" }]);
+  $("o-undo").onclick = () => runTask("Undo", [{ do: "undo" }]);
+  $("h-give").onclick = () => runTask("Hand it to me", [{ do: "handover" }]);
+  $("g-take").onclick = async () => {
+    const r = await api.post("/api/handover/pull");
+    if (!r.ok) toast("warn", r.message || "couldn't pull");
+  };
 
   // Drag-and-drop (3D view or camera picture): pick it up by touch, put it where it was dropped
   function dropObject(target, label, p) {
@@ -78,7 +89,8 @@
   function renderCards(s) {
     const dets = s.detections || [];
     const broken = new Set((s.objects || []).filter((o) => o.broken).map((o) => nice(o.name)));
-    const key = dets.map((d) => `${d.id}:${d.label}:${d.x}:${d.y}`).join("|") + [...broken].join(",");
+    const mem = s.memory || {};
+    const key = dets.map((d) => `${d.id}:${d.label}:${d.x}:${d.y}`).join("|") + [...broken].join(",") + JSON.stringify(mem);
     if (key === cardsKey) return;
     cardsKey = key;
     const box = $("cards");
@@ -91,17 +103,32 @@
     for (const d of dets) {
       const name = d.label || `${d.color} object`;
       const isBroken = broken.has(d.label);
+      const m = mem[d.label];
+      const learned = m ? `<span class="mem" title="Learned from ${m.picks} pick(s): it held with ${m.hold_force_n} N, so the next pick starts there. Weight ${m.weight_note === "under" ? "is under" : "is about"} ${m.weight_g} g (from how hard it had to squeeze).">&#129504; ${m.hold_force_n} N grip &middot; ${m.weight_note === "under" ? "&lt;" : "~"}${m.weight_g} g</span>` : "";
+      // things it could go on top of: other objects with a flat top
+      const bases = dets.filter((o) => o !== d && o.label && (o.shape === "box" || o.width >= 0.06) && !broken.has(o.label));
+      const stackSel = d.label && bases.length ? `<select class="btn" data-a="stack" aria-label="Stack it on" title="Pick it up and put it on top of another object">
+          <option value="">Put it on top of&hellip;</option>${bases.map((o) => `<option>${esc(o.label)}</option>`).join("")}</select>` : "";
       const c = document.createElement("div");
       c.className = "card" + (isBroken ? " broken" : "");
       c.innerHTML = `<img src="/api/objects/${d.id}.jpg?k=${stamp}" alt="${esc(name)}">
         <div class="body"><span class="nm">${esc(name)}${isBroken ? " (broken)" : ""}</span>
         <span class="sz">${Math.round(d.width * 1000)} mm wide &middot; ${Math.round(d.height * 1000)} mm tall${d.partial ? " &middot; partly in view" : ""}</span>
-        <div class="acts"><button class="btn primary" data-a="tray" title="Pick it up by touch and put it in the tray">Tray</button><button class="btn" data-a="pick" title="Pick it up by touch and hold it">Pick up</button></div></div>`;
-      c.querySelectorAll("[data-a]").forEach((b) => (b.onclick = () => {
-        const steps = [{ do: "pick", target: d.label || "any", grip: "touch" }];
+        ${learned}
+        <div class="acts"><button class="btn primary" data-a="tray" title="Pick it up by touch and put it in the tray">Tray</button><button class="btn" data-a="pick" title="Pick it up by touch and hold it">Pick up</button>
+          ${d.label ? '<button class="btn" data-a="give" title="Pick it up and hold it out for you to take">Hand me</button>' : ""}${stackSel}</div></div>`;
+      c.querySelectorAll("button[data-a]").forEach((b) => (b.onclick = () => {
+        const target = d.label || "any";
+        if (b.dataset.a === "give") return runTask(`Hand me the ${name}`, [{ do: "handover", target }]);
+        const steps = [{ do: "pick", target, grip: "touch" }];
         if (b.dataset.a === "tray") steps.push({ do: "tray" });
         runTask(`${b.dataset.a === "tray" ? "Put in tray" : "Pick up"}: ${name}`, steps);
       }));
+      const sel = c.querySelector("select[data-a=stack]");
+      if (sel) sel.onchange = () => {
+        if (sel.value) runTask(`Stack the ${name} on the ${sel.value}`, [{ do: "stack", target: d.label, on: sel.value }]);
+        sel.value = "";
+      };
       if (isBroken) c.querySelectorAll("button").forEach((b) => (b.disabled = true));
       box.appendChild(c);
     }
@@ -116,8 +143,14 @@
     $("holdbar").hidden = !holding || t.running;
     if (holding) $("holdtext").textContent = `Holding the ${g.grasped ? nice(g.grasped) : (s.holding.color || "") + " object"}`;
     $("h-back").hidden = !s.can_put_back;
+    const waiting = !!s.handover_waiting;
+    $("givebar").hidden = !waiting;
+    if (waiting) $("holdbar").hidden = true;
+    const u = s.undo;
+    $("o-undo").hidden = !u;
+    if (u) $("o-undo").title = `Put the ${u.label || "last thing moved"} back where it was before`;
     $("trayinfo").textContent = s.tray_free !== undefined ? `Tray: ${4 - s.tray_free} of 4 used` : "";
-    for (const b of document.querySelectorAll("#ctab-objects button:not(#taskstop), #ctab-routines [data-run]"))
+    for (const b of document.querySelectorAll("#ctab-objects button:not(#taskstop):not(#g-take), #ctab-objects select, #ctab-routines [data-run]"))
       b.disabled = busy() || b.closest(".card.broken") !== null;
     renderCards(s);
     const recbar = $("recbar");
@@ -135,6 +168,9 @@
     { name: "Wooden blocks to the tray", steps: ["red", "green", "blue"].flatMap((c) => [{ do: "pick", target: `${c} block`, grip: "touch" }, { do: "tray" }]) },
     { name: "Show me the glass", steps: [{ do: "pick", target: "glass", grip: "touch" }, { do: "wait", seconds: 3 }, { do: "put_back" }] },
     { name: "Sort by colour", steps: [{ do: "sort" }] },
+    { name: "Build a tower", steps: [{ do: "tower" }] },
+    { name: "Red block on the blue block", steps: [{ do: "stack", target: "red block", on: "blue block" }] },
+    { name: "Hand me the sponge", steps: [{ do: "handover", target: "sponge" }] },
   ];
   const loadMine = () => { try { return JSON.parse(store.get("routines", "[]")); } catch (e) { return []; } };
   const saveMine = (list) => store.set("routines", JSON.stringify(list));
@@ -198,7 +234,9 @@
           <option value="look">Look at the table</option><option value="pick">Pick up...</option><option value="tray">Put it in the tray</option>
           <option value="put_back">Put it back</option><option value="place">Put it down at...</option><option value="open">Open the hand</option>
           <option value="grip">Grip with...</option><option value="home">Go home</option><option value="wait">Wait...</option>
-          <option value="tidy">Tidy up</option><option value="sort">Sort by colour</option></select>
+          <option value="tidy">Tidy up</option><option value="sort">Sort by colour</option>
+          <option value="stack">Stack ... on ...</option><option value="tower">Build a tower</option>
+          <option value="handover">Hand me...</option><option value="undo">Undo the last move</option></select>
         <span id="e-params" class="addrow"></span>
         <button class="btn" id="e-add">Add</button>
       </div>
@@ -209,6 +247,8 @@
       p.innerHTML = t === "pick" ? `<select id="e-obj" aria-label="Which object">${objOpts}</select>
           <select id="e-grip" aria-label="Grip"><option value="touch">by touch</option><option value="2.5">gently</option><option value="6">normally</option><option value="12">firmly</option></select>`
         : t === "place" ? `<label>x <input type="number" id="e-x" value="35" step="1" style="width:64px"> cm</label><label>y <input type="number" id="e-y" value="0" step="1" style="width:64px"> cm</label>`
+        : t === "stack" ? `<select id="e-obj" aria-label="Which object">${objOpts}</select> on <select id="e-on" aria-label="On top of">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>`
+        : t === "handover" ? `<select id="e-obj" aria-label="Which object"><option value="">what it's holding</option>${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>`
         : t === "wait" ? `<input type="number" id="e-s" value="2" min="0" max="60" step="0.5" style="width:64px" aria-label="Seconds"> s`
         : t === "grip" ? `<input type="number" id="e-f" value="3" min="0.5" max="20" step="0.5" style="width:64px" aria-label="Newtons"> N` : "";
     };
@@ -232,6 +272,8 @@
     $("e-add").onclick = () => {
       const t = $("e-type").value, st = { do: t };
       if (t === "pick") { st.target = $("e-obj").value; const g = $("e-grip").value; st.grip = g === "touch" ? "touch" : +g; }
+      if (t === "stack") { st.target = $("e-obj").value; st.on = $("e-on").value; if (!st.on) return toast("info", "Press Look first so I know what's on the table."); }
+      if (t === "handover" && $("e-obj").value) st.target = $("e-obj").value;
       if (t === "place") { st.x = +$("e-x").value / 100; st.y = +$("e-y").value / 100; }
       if (t === "wait") st.seconds = +$("e-s").value;
       if (t === "grip") st.force_n = +$("e-f").value;
@@ -264,12 +306,25 @@
     if (/\b(release|unlock)\b/.test(t) && !/\bit\b/.test(t)) return { say: "For safety, press Release on the screen." };
     if (/\b(tidy|clean up|clear the table)\b/.test(t)) return { name: "Tidy up", steps: [{ do: "tidy" }] };
     if (/\b(sort|organi[sz]e)\b/.test(t)) return { name: "Sort by colour", steps: [{ do: "sort" }] };
+    if (/\b(undo|take that back)\b/.test(t)) return { name: "Undo", steps: [{ do: "undo" }] };
+    if (/\b(build|make|stack)\b.*\btower\b/.test(t)) return { name: "Build a tower", steps: [{ do: "tower" }] };
+    const give = t.match(/\b(?:hand|give|pass|bring)\b(?: me| it to me| over)?\s*(.*?)(?:\s+to me)?$/);
+    if (give && /\b(hand|give|pass)\b|\bbring\b.*\bme\b/.test(t)) {
+      const target = give[1].replace(/\b(me|over|to)\b/g, " ").replace(FILLER, " ").replace(/\s+/g, " ").trim();
+      return target ? { name: `Hand me the ${target}`, steps: [{ do: "handover", target }] } : { name: "Hand it to me", steps: [{ do: "handover" }] };
+    }
+    const onTop = t.match(/\b(?:stack|put|place|set)\b\s+(.+?)\s+\b(?:on top of|onto|on)\b\s+(.+)$/);
+    if (onTop && !/\btray\b/.test(onTop[2])) {
+      const clean = (x) => x.replace(FILLER, " ").replace(/\btop of\b/g, " ").replace(/\s+/g, " ").trim();
+      const target = clean(onTop[1]), on = clean(onTop[2]);
+      if (target && on) return { name: `Stack the ${target} on the ${on}`, steps: [{ do: "stack", target, on }] };
+    }
     if (/\b(look|scan|what do you see|what's on the table|whats on the table)\b/.test(t)) return { name: "Look", steps: [{ do: "look" }] };
     if (/\b(go home|home)\b/.test(t)) return { name: "Home", steps: [{ do: "home" }] };
     if (/\b(put|place|set|move) (it |that )?back\b/.test(t)) return { name: "Put back", steps: [{ do: "put_back" }] };
     const grip = /\b(gently|carefully|softly)\b/.test(t) ? 2.5 : /\b(firmly|hard|tight|tightly)\b/.test(t) ? 12 : "touch";
-    const toTray = /\b(in|into|to) (the )?tray\b/.test(t);
-    const pick = t.match(/\b(?:pick up|pick|grab|take|get|lift|put|move|place|bring)\b\s+(.*?)(?:\s+\b(?:in|into|to) (?:the )?tray\b.*)?$/);
+    const toTray = /\b(in|into|to|on|onto) (the )?tray\b/.test(t);
+    const pick = t.match(/\b(?:pick up|pick|grab|take|get|lift|put|move|place|bring)\b\s+(.*?)(?:\s+\b(?:in|into|to|on|onto) (?:the )?tray\b.*)?$/);
     if (pick) {
       const target = pick[1].replace(FILLER, " ").replace(/\s+/g, " ").trim();
       if (target && !/^(it|that)$/.test(target)) {
@@ -292,7 +347,7 @@
     rec.onresult = (e) => {
       const heard = e.results[0][0].transcript;
       const cmd = parseVoice(heard);
-      if (!cmd) { toast("info", `Heard “${heard}”. Try: “pick up the egg”, “put it in the tray”, “tidy up”, “look”, “go home”, “stop”.`, 6000); return; }
+      if (!cmd) { toast("info", `Heard “${heard}”. Try: “pick up the egg”, “put it in the tray”, “hand me the sponge”, “put the red block on the blue block”, “build a tower”, “undo”, “tidy up”, “stop”.`, 6000); return; }
       toast("info", `“${heard}”`, 2500);
       if (cmd.stop) stop();
       else if (cmd.say) toast("warn", cmd.say);
@@ -367,6 +422,7 @@
     $("set-voice").disabled = !Rec;
     $("set-pad").checked = padOn;
     $("set-speak").checked = speakOn;
+    $("set-sound").checked = store.get("sound", "1") === "1";
   }
   $("setbtn").onclick = (e) => { e.stopPropagation(); $("settings").hidden = !$("settings").hidden; };
   document.addEventListener("pointerdown", (e) => { if (!$("settings").hidden && !e.target.closest("#settings, #setbtn")) $("settings").hidden = true; });
@@ -374,6 +430,12 @@
   $("set-voice").onchange = () => { store.set("voice", $("set-voice").checked ? "1" : "0"); applySettings(); };
   $("set-pad").onchange = () => { store.set("pad", $("set-pad").checked ? "1" : "0"); applySettings(); };
   $("set-speak").onchange = () => setSpeak($("set-speak").checked);
+  $("set-sound").onchange = () => { store.set("sound", $("set-sound").checked ? "1" : "0"); if ($("set-sound").checked) sfx("placed"); };
+  $("set-forget").onclick = async () => {
+    if (!confirm("Forget the grips and weights learned for every object? It will learn them again, starting gently.")) return;
+    const r = await api.post("/api/memory/forget");
+    toast(r.ok ? "ok" : "warn", r.ok ? "Forgot every learned grip" : r.message);
+  };
   $("set-careful").onchange = () => api.post("/api/settings", { careful: $("set-careful").checked })
     .then((r) => toast("info", r.careful ? "Slow & careful: half speed" : "Normal speed", 2000));
   applySettings();

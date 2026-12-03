@@ -17,7 +17,9 @@ Needs an already-spinning node (web_control runs a MultiThreadedExecutor).
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import threading
 import time
 from typing import Dict, List, Optional
@@ -37,6 +39,9 @@ TRAY = (0.08, 0.36)  # tray centre (base_link); 24 cm square
 # space for the open fingers between each thing and the walls.
 TRAY_SPOTS = [(-0.06, -0.06), (0.06, -0.06), (-0.06, 0.06), (0.06, 0.06)]
 TRAY_FLOOR = 0.006
+MEMORY_FILE = os.path.expanduser("~/.config/yoru_arm/objects.json")
+HANDOVER_POSE = (0.38, -0.12, 0.26)  # in front of the arm, where a person can reach it
+GRIP_FRICTION = 1.0  # assumed pad friction, for the rough weight estimate (matches the simulator)
 MAX_GRIP_WIDTH = 0.074  # widest thing the fingers can get around (80 mm open, minus margin)
 CAMERA = "/wrist_camera"
 
@@ -51,11 +56,16 @@ class RobotSkills:
         self.last_image_b64: Optional[str] = None  # annotated JPEG of the last look
         self.held: Optional[dict] = None  # what the gripper is holding (from pick)
         self.careful = False
+        self.handover_waiting = False
         self.broken: List[str] = []  # objects reported broken by the simulator
         self.tray_used = [None] * len(TRAY_SPOTS)  # what sits in each tray spot
         self.last_pick_xy: Optional[tuple] = None  # where the held object came from ("put it back")
         # notify(kind, data): tells the UI what happened (picked, placed, pick_failed, broken, looked)
         self.notify = lambda kind, data: None
+        # name_of(x, y) -> "egg" etc. (web_control knows names in the simulator; None otherwise)
+        self.name_of = lambda x, y: None
+        self.memory = self._load_memory()  # label -> what worked last time
+        self.moves: List[dict] = []  # every completed move, newest last (for undo)
         self.grip_memory: Dict[str, dict] = {}  # label -> how it was gripped last time
         self.last_look_rgb: Optional[np.ndarray] = None  # raw picture of the last look (for object cards)
         self.last_look_q: Optional[list] = None  # arm joints when that picture was taken
@@ -125,6 +135,48 @@ class RobotSkills:
                     return r
         return self.arm.move_pose(x, y, z_end, yaw=yaw, straight=True)
 
+    # ------------------------------------------------------------- memory
+    @staticmethod
+    def _load_memory() -> dict:
+        try:
+            with open(MEMORY_FILE) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def _save_memory(self):
+        os.makedirs(os.path.dirname(MEMORY_FILE), exist_ok=True)
+        with open(MEMORY_FILE, "w") as f:
+            json.dump(self.memory, f, indent=1)
+
+    def forget_memory(self):
+        self.memory = {}
+        try:
+            os.remove(MEMORY_FILE)
+        except FileNotFoundError:
+            pass
+
+    def _remember(self, label, tries, hold_force):
+        """Store the lightest grip that held, and a rough weight from the slip test."""
+        if not label:
+            return
+        failed = [t["force_n"] for t in tries if not t["held"]]
+        held = [t["force_n"] for t in tries if t["held"]]
+        m = self.memory.get(label, {"picks": 0})
+        m["picks"] = m.get("picks", 0) + 1
+        m["hold_force_n"] = round(held[-1] if held else hold_force, 2)
+        # friction can carry GRIP_FRICTION * 2F newtons: held at F -> weighs less than that;
+        # slipped at F' -> weighs more. Halfway between is our guess.
+        upper = 2 * GRIP_FRICTION * m["hold_force_n"] / 9.81 * 1000
+        if failed:
+            lower = 2 * GRIP_FRICTION * max(failed) / 9.81 * 1000
+            m["weight_g"], m["weight_note"] = round((lower + upper) / 2, -1), "about"
+        elif "weight_g" not in m or m.get("weight_note") == "under":
+            m["weight_g"], m["weight_note"] = round(upper, -1), "under"
+        m["updated"] = time.time()
+        self.memory[label] = m
+        self._save_memory()
+
     def latest_image(self) -> Optional[np.ndarray]:
         return self._rgb
 
@@ -189,8 +241,15 @@ class RobotSkills:
     def pick(self, object_id: int, force_n: Optional[float] = None) -> dict:
         """Pick up a detected object, squeezing with force_n newtons per finger (None = grip by touch)."""
         d = self.detections.get(int(object_id))
+        label = self.name_of(d.x, d.y) if d else None
+        self._picking_label = label
         res = self._pick(object_id, force_n)
         where = {"x": d.x, "y": d.y} if d else {}
+        if res.get("ok") and self.held:
+            self.held.update({"label": label, "from": (d.x, d.y), "width": d.width, "round": d.round,
+                              "yaw": d.yaw})
+            if res.get("tries"):
+                self._remember(label, res["tries"], res["grip_force_n"] / 1.3)
         if res.get("ok"):
             self.last_pick_xy = (d.x, d.y)
             self.last_pick_info = res
@@ -255,6 +314,11 @@ class RobotSkills:
             return result
 
     def _grip_by_touch(self, x, y, z, yaw):
+        """See _touch(); starts from the force that worked last time for this object, if any."""
+        mem = self.memory.get(getattr(self, "_picking_label", None) or "")
+        return self._touch(x, y, z, yaw, start=mem.get("hold_force_n", 1.5) if mem else 1.5)
+
+    def _touch(self, x, y, z, yaw, start=1.5):
         """
         Find the lightest grip that holds, the way a careful hand does:
           1. lift a little with a light squeeze (1.5 N)
@@ -264,7 +328,7 @@ class RobotSkills:
         Fragile things stay safe because the grip never goes higher than needed.
         Returns (report, carry_force) - carry_force None if nothing held.
         """
-        force, tries = 1.5, []
+        force, tries = start, []
         while force <= 15.0:
             self.arm.grip(force)
             self.arm.move_pose(x, y, z + 0.015, yaw=yaw, straight=True, seconds=0.8)
@@ -286,7 +350,7 @@ class RobotSkills:
             force *= 1.5
         return {"grip": "by touch", "tries": tries}, None
 
-    def _release_at(self, x, y, surface_z) -> dict:
+    def _release_at(self, x, y, surface_z, kind="table") -> dict:
         """Lower the held object onto a surface and let go, opening only a little wider than it."""
         held = self.held
         if not held:
@@ -303,7 +367,11 @@ class RobotSkills:
         self.arm.gripper_open(80, wait=False)
         self.held = None
         self.detections = {}  # the table changed: look again before the next pick
-        self.notify("placed", {"x": x, "y": y, "tray": surface_z > 0})
+        self.moves.append({"label": held.get("label"), "from": held.get("from"), "to": (x, y), "kind": kind,
+                           "surface_z": surface_z, "height": held["height"], "width": held.get("width", 0.04),
+                           "round": held.get("round", True), "yaw": held.get("yaw", 0.0)})
+        del self.moves[:-30]
+        self.notify("placed", {"x": x, "y": y, "tray": kind == "tray", "kind": kind})
         return {"ok": True, "placed": held["id"], "at": [round(x, 3), round(y, 3)]}
 
     def place_in_tray(self) -> dict:
@@ -315,7 +383,7 @@ class RobotSkills:
                 return {"ok": False, "error": "the tray is full (4 things); put this one on the table instead"}
             spot = self.tray_used.index(None)
             off = TRAY_SPOTS[spot]
-            res = self._release_at(TRAY[0] + off[0], TRAY[1] + off[1], TRAY_FLOOR)
+            res = self._release_at(TRAY[0] + off[0], TRAY[1] + off[1], TRAY_FLOOR, kind="tray")
             if res.get("ok"):
                 self.tray_used[spot] = res["placed"]
             return res
@@ -350,6 +418,97 @@ class RobotSkills:
                     res = self.pick(d.id, force_n)
                     res["retried"] = True
         return res
+
+    @staticmethod
+    def can_stack_on(base: Detection) -> bool:
+        """Flat-topped things (boxes) or wide round ones (a can) can carry something."""
+        return base.shape == "box" or base.width >= 0.06
+
+    def place_on(self, base: Detection) -> dict:
+        """Stack the held object on top of another detected object."""
+        with self.lock:
+            self.arm.reset_cancel()
+            if not self.held:
+                return {"ok": False, "error": "not holding anything"}
+            if not self.can_stack_on(base):
+                return {"ok": False, "error": "its top is round; nothing would stay on it"}
+            careful, self.arm.linear_speed = self.arm.linear_speed, 0.03  # lower gently onto it
+            try:
+                return self._release_at(base.x, base.y, base.height, kind="stack")
+            finally:
+                self.arm.linear_speed = careful
+
+    def undo(self) -> dict:
+        """Put the last moved object back where it came from (it must still be where it was put)."""
+        if not self.moves:
+            return {"ok": False, "error": "nothing to undo"}
+        m = self.moves[-1]
+        if not m.get("from"):
+            return {"ok": False, "error": "I don't know where that one came from"}
+        if self.held:
+            return {"ok": False, "error": "put down what I'm holding first"}
+        # Pick it "blind" from where it was put: the tray is hidden from object finding.
+        d = Detection(id=-1, x=m["to"][0], y=m["to"][1], height=m["surface_z"] + m["height"], length=m["width"],
+                      width=m["width"], yaw=m["yaw"], round=m["round"], partial=False, color="", rgb=(0, 0, 0),
+                      bbox=(0, 0, 0, 0), pixels=0)
+        self.detections[-1] = d
+        self._picking_label = m.get("label")
+        res = self._pick(-1, None)
+        self.detections.pop(-1, None)
+        if not res.get("ok"):
+            return {"ok": False, "error": f"couldn't pick it up again: {res.get('error')}"}
+        self.held.update({"label": m.get("label"), "from": m["to"], "width": m["width"], "round": m["round"], "yaw": m["yaw"]})
+        if m["kind"] == "tray":
+            self.tray_used = [None if spot is not None and abs(TRAY[0] + TRAY_SPOTS[i][0] - m["to"][0]) < 0.01
+                              and abs(TRAY[1] + TRAY_SPOTS[i][1] - m["to"][1]) < 0.01 else spot
+                              for i, spot in enumerate(self.tray_used)]
+        undone = self.moves.pop()
+        res = self.place_on_table(*m["from"])
+        if res.get("ok"):
+            self.moves.pop()  # the undo move itself isn't something to undo
+            res["undone"] = undone
+        return res
+
+    def handover(self, timeout: float = 30.0) -> dict:
+        """
+        Hold the object out and let go when someone takes it. A pull is felt
+        as the object slipping out (simulator), or as a jump in the flex
+        forces (real sensors). Nobody within `timeout` s: put it back.
+        """
+        with self.lock:
+            self.arm.reset_cancel()
+            if not self.held:
+                return {"ok": False, "error": "not holding anything"}
+            res = self._travel(*HANDOVER_POSE)
+            if not res.success:
+                return {"ok": False, "error": f"can't reach the hand-over spot: {res.message}"}
+            self.arm.sleep(0.5)
+            in_sim = self.node.count_publishers("/gripper/grasped") > 0
+            f0 = sum(self.arm.grip_state.get("force_n") or [0, 0])
+            label = self.held.get("label")
+            self.handover_waiting = True
+            self.notify("handover", {"label": label})
+            try:
+                end, pulled = time.monotonic() + timeout, 0
+                while time.monotonic() < end:
+                    self.arm.sleep(0.05)
+                    gs = self.arm.grip_state
+                    if in_sim:
+                        taken = gs.get("grasped", "x") == ""
+                    else:
+                        pulled = pulled + 1 if abs(sum(gs.get("force_n") or [0, 0]) - f0) > 1.5 else 0
+                        taken = pulled >= 3  # ~0.15 s of a clear pull
+                    if taken:
+                        self.arm.gripper_open(80)
+                        self.held = None
+                        self.detections = {}
+                        self.notify("handed_over", {"label": label})
+                        return {"ok": True, "handed_over": label or "it"}
+            finally:
+                self.handover_waiting = False
+        # nobody took it
+        back = self.put_back()
+        return {"ok": False, "error": "nobody took it, so I put it back" + ("" if back.get("ok") else f" (and that failed: {back.get('error')})")}
 
     def put_back(self) -> dict:
         """Put the held object back where it was picked up."""

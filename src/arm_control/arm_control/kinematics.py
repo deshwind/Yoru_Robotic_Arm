@@ -337,7 +337,7 @@ def clamp_to_limits(q: Sequence[float]) -> List[float]:
 # ---------------------------------------------------------------------------
 # Wrist camera (must match camera_mount / camera_optical_joint in the URDF)
 # ---------------------------------------------------------------------------
-CAMERA_MOUNT = (0.036, 0.0, 0.022)  # gripper mount -> camera_link
+CAMERA_MOUNT = (0.055, 0.0, 0.022)  # gripper mount -> camera_link (fingertips out of view)
 CAMERA_LENS = 0.012  # camera_link -> optical frame, along +Z
 SCAN_POSE = (0.336, 0.0, 0.33, 0.0, 0.0, 0.0)  # camera ~40 cm above (0.30, 0): sees x 0.07-0.53, y +-0.30
 

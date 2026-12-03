@@ -107,7 +107,10 @@
   .card .nm { font-weight: 600; text-transform: capitalize; }
   .card .sz { color: var(--muted); font-size: 11.5px; }
   .card .acts { display: flex; gap: 5px; margin-top: auto; }
-  .card .acts .btn { flex: 1; padding: 5px 6px; font-size: 12px; }
+  .card .acts { flex-wrap: wrap; }
+  .card .acts .btn { flex: 1 1 auto; padding: 5px 6px; font-size: 12px; white-space: nowrap; }
+  .card .acts select.btn { flex-basis: 100%; text-align: left; }
+  .card .mem { color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .card.broken { opacity: .55; }
   .empty { color: var(--muted); text-align: center; padding: 24px 10px; }
   .routine { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
@@ -361,10 +364,14 @@
             <button class="qbtn primary" id="o-look" title="Move above the table and take a picture">&#128064; Look</button>
             <button class="qbtn" id="o-tidy" title="Put everything into the tray, gripping each thing by touch">&#129529; Tidy up</button>
             <button class="qbtn" id="o-sort" title="Sort everything into the coloured areas at the front of the table">&#127912; Sort by colour</button>
+            <button class="qbtn" id="o-tower" title="Stack the wooden blocks into a tower">&#129521; Build a tower</button>
+            <button class="qbtn" id="o-undo" hidden>&#8630; Undo</button>
             <span class="m" id="trayinfo"></span>
           </div>
           <div class="bar hold" id="holdbar" hidden><span class="t" id="holdtext"></span>
-            <button class="btn primary" id="h-tray">Put in tray</button><button class="btn" id="h-back">Put back</button><button class="btn" id="h-drop">Open hand</button></div>
+            <button class="btn primary" id="h-tray">Put in tray</button><button class="btn" id="h-back">Put back</button><button class="btn" id="h-give" title="Hold it out for you to take">Hand it to me</button><button class="btn" id="h-drop">Open hand</button></div>
+          <div class="bar hold" id="givebar" hidden><span class="t">&#129330; Holding it out for you: pull it from the fingers to take it.</span>
+            <button class="btn primary" id="g-take" title="In the simulator: play the person taking it">Take it</button></div>
           <div class="cards" id="cards"><div class="empty">Press <b>Look</b> and I'll show you everything on the table.</div></div>
         </div>
         <div class="ctab scroll" id="ctab-routines" hidden></div>
@@ -471,7 +478,9 @@
   <label><input type="checkbox" id="set-voice"><span>Voice commands<small>Click the mic and say things like "pick up the egg" or "tidy up". Free, no AI. Chrome / Edge.</small></span></label>
   <label><input type="checkbox" id="set-pad"><span>Game controller<small>Xbox / PlayStation controller: sticks move, RT grips, LT opens, B is the emergency stop.</small></span></label>
   <label><input type="checkbox" id="set-speak"><span>Spoken feedback<small>Say out loud what the arm did.</small></span></label>
+  <label><input type="checkbox" id="set-sound"><span>Sound effects<small>Little sounds when it picks, places, slips or stops.</small></span></label>
   <label><input type="checkbox" id="set-careful"><span>Slow &amp; careful<small>Half speed for every move. Good when trying something new.</small></span></label>
+  <button class="btn" id="set-forget" title="Each object's lightest safe grip and rough weight are remembered between runs">Forget learned grips</button>
   <label><input type="checkbox" id="set-ai"><span>AI assistant (chat)<small>Talk to Claude in your own words. Needs an API key with credit.</small></span></label>
 </div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
@@ -556,9 +565,46 @@ function toast(level, text, ms = 4500) {
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 300); }, ms);
 }
 
+// ====================================================== sound effects ====
+// Tiny synthesised sounds (WebAudio), no files. Switch off in Settings.
+let actx = null;
+function sfx(kind, level) {
+  if (store.get("sound", "1") !== "1") return;
+  try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+  if (actx.state === "suspended") actx.resume();
+  const t0 = actx.currentTime;
+  const tone = (f, at, len, type = "sine", vol = 0.12, f2) => {
+    const o = actx.createOscillator(), g = actx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f, t0 + at);
+    if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + at + len);
+    g.gain.setValueAtTime(0.0001, t0 + at);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + at + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + len);
+    o.connect(g).connect(actx.destination);
+    o.start(t0 + at); o.stop(t0 + at + len + 0.02);
+  };
+  const noise = (len, vol) => {
+    const b = actx.createBuffer(1, actx.sampleRate * len, actx.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 2;
+    const s = actx.createBufferSource(), g = actx.createGain();
+    s.buffer = b; g.gain.value = vol;
+    s.connect(g).connect(actx.destination); s.start();
+  };
+  switch (kind) {
+    case "picked": tone(520, 0, 0.09); tone(780, 0.08, 0.12); break;
+    case "placed": case "handed_over": tone(330, 0, 0.14, "triangle", 0.18, 220); break;
+    case "pick_failed": tone(440, 0, 0.12, "triangle"); tone(330, 0.11, 0.18, "triangle"); break;
+    case "broken": noise(0.35, 0.35); break;
+    case "estop": tone(180, 0, 0.5, "square", 0.08); break;
+    case "handover": tone(660, 0, 0.08); tone(660, 0.14, 0.08); break;
+    case "task": if (level === "ok") { tone(660, 0, 0.1); tone(880, 0.09, 0.1); tone(1320, 0.18, 0.18); } break;
+  }
+}
+
 // =========================================================== history ====
 let actAfter = 0, unseen = 0, firstActivity = true;
-const TOAST_KINDS = new Set(["picked", "placed", "pick_failed", "broken", "stopped", "reset"]);
+const TOAST_KINDS = new Set(["picked", "placed", "pick_failed", "broken", "stopped", "reset", "handover", "handed_over"]);
 function addHistory(e) {
   const h = $("history");
   if (h.firstElementChild && h.firstElementChild.classList.contains("m")) h.innerHTML = "";
@@ -574,6 +620,7 @@ async function activityPoll() {
       const r = await api.activity(actAfter);
       for (const e of r.events || []) {
         addHistory(e);
+        if (!firstActivity) sfx(e.kind, e.level);
         if (!firstActivity && (TOAST_KINDS.has(e.kind) || e.kind === "task")) {
           toast(e.level, e.text, e.level === "bad" ? 7000 : 4500);
           if (e.level !== "info") speak(e.text);

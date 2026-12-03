@@ -81,8 +81,8 @@ measures heights and finds things sticking up from the table.
 | Intel RealSense D435 / D435i | Longer range, bigger; fine if mounted a bit further back |
 | Plain USB webcam | Colour only: you could still show it in Yoru Arm, but object finding needs depth |
 
-Mount it on the gripper like the simulated one (36 mm in front of the
-gripper's centre, looking the same way as the fingers), or change
+Mount it on the gripper like the simulated one (55 mm in front of the
+gripper's centre, so the fingertips stay out of the picture, looking the same way as the fingers), or change
 `CAMERA_MOUNT` in `kinematics.py` and `camera_mount` in the URDF to match where
 it really is. Then remap the driver's topics to the names Yoru Arm uses:
 

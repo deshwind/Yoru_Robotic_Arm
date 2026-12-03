@@ -236,7 +236,7 @@
   <joint name="camera_mount" type="fixed">
     <parent link="gripper_base"/>
     <child link="camera_link"/>
-    <origin xyz="0.036 0 0.022"/>
+    <origin xyz="0.055 0 0.022"/>  <!-- 55 mm out front: the fingertips stay out of the picture -->
   </joint>
   <link name="camera_link">
     <xacro:mesh_visual name="camera"/>

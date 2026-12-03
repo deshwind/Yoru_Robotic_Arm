@@ -52,6 +52,8 @@ class Detection:
     rgb: Tuple[int, int, int]
     bbox: Tuple[int, int, int, int]  # x, y, w, h in the image (pixels)
     pixels: int
+    shape: str = "box"  # outline from above: "round" or "box"
+    fill: float = 1.0  # how much of its smallest surrounding circle the top fills (round ~1, square 0.64)
 
     def summary(self) -> dict:
         d = asdict(self)
@@ -141,7 +143,17 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam
         # Twist and size of the outline: the smallest rectangle around the top
         # (better than PCA for squares, whose two axes look alike)
         top_xy = (cap if len(cap) > 40 else upper)[:, :2]
-        (_, _), (rw, rh), ang = cv2.minAreaRect((top_xy * 1000).astype(np.float32))
+        pts_mm = (top_xy * 1000).astype(np.float32)
+        (_, _), (rw, rh), ang = cv2.minAreaRect(pts_mm)
+        # Shape from the very top face only, compared with the smallest circle
+        # around it: a round top fills ~100% of that circle, a square only
+        # 2/pi = 64% (a longer box even less). Unlike a rectangle, the circle
+        # doesn't depend on how the object is twisted.
+        face = pts[pts[:, 2] > top - 0.005][:, :2]
+        face_mm = (face * 1000).astype(np.float32) if len(face) >= 30 else pts_mm
+        (_, _), radius = cv2.minEnclosingCircle(face_mm)
+        fill = cv2.contourArea(cv2.convexHull(face_mm)) / max(math.pi * radius ** 2, 1e-6)
+        shape = "round" if fill > 0.8 else "box"
         if rw > 0 and rh > 0:
             side = math.radians(ang) if rw >= rh else math.radians(ang) + math.pi / 2
             yaw = side
@@ -160,7 +172,7 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam
             round=abs(length - width) < 0.2 * max(length, width),
             partial=bool(stats[i, 0] <= 1 or stats[i, 1] <= 1 or stats[i, 0] + stats[i, 2] >= rgb.shape[1] - 1
                          or stats[i, 1] + stats[i, 3] >= rgb.shape[0] - 1),
-            color=color_name(avg), rgb=avg,
+            color=color_name(avg), rgb=avg, shape=shape, fill=round(float(fill), 3),
             bbox=(int(stats[i, 0]), int(stats[i, 1]), int(stats[i, 2]), int(stats[i, 3])), pixels=int(area),
         ))
     # number them left-to-right in the image, which is how people read it

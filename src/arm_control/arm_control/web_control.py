@@ -49,7 +49,10 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
                                                               {"do": "tray"}]}
          steps: look | pick {target: "egg" / "red block" / "any", grip: "touch" or newtons} | tray |
                 put_back | place {x, y} | open | grip {force_n} | move {x, y, z, roll, pitch, yaw} |
-                home | wait {seconds} | tidy | sort (by colour into the zones at the front)
+                home | wait {seconds} | tidy | sort (by colour into the zones at the front) |
+                stack {target, on} | tower (stack the blocks) | handover {target?} | undo
+    POST /api/handover/pull pull on the held object (simulator: plays the person taking it)
+    POST /api/memory/forget forget the grips learned for each object
     POST /api/project       {"u":.., "v":.., "view": "live"|"look"}  table point under a camera pixel
     POST /api/record        {"action": "start"} | {"action": "stop"} -> the steps you did (teach by showing)
     POST /api/settings      {"careful": true}  slow & careful moves
@@ -248,6 +251,7 @@ class WebControlNode(Node):
         # High-level skills (look / pick / place) and the AI chat that uses them
         self.skills = RobotSkills(self)
         self.skills.notify = self._on_skill_event
+        self.skills.name_of = self.object_label
         self.agent = ArmAgent(self.skills, self._chat_emit) if ArmAgent else None
 
     # ---- ROS side ---------------------------------------------------------
@@ -334,6 +338,10 @@ class WebControlNode(Node):
             "zones": [{"color": c, "x": x, "y": y, "used": (x, y) in self._zone_used} for c, x, y in self.sort_slots()],
             "recording": None if self._recording is None else len(self._recording),
             "careful": self.skills.careful,
+            "handover_waiting": self.skills.handover_waiting,
+            "memory": self.skills.memory,
+            "undo": ({"label": self.skills.moves[-1].get("label"), "kind": self.skills.moves[-1]["kind"]}
+                     if self.skills.moves else None),
             "task": dict(self._task, log=list(self._task["log"][-8:])),
             "holding": self.skills.held,
             "can_put_back": bool(self.skills.held and self.skills.last_pick_xy),
@@ -462,6 +470,11 @@ class WebControlNode(Node):
             return 503, {"ok": False, "message": "Gazebo isn't running"}
         with self._lock:
             starts = dict(self._block_start)
+        # let go of anything first: moving an object the gripper holds would yank the arm's grasp
+        if self.skills.held or self.skills.arm.grip_state.get("grasped"):
+            self._grip_pub.publish(gripper_open_cmd(2000 * GRIPPER_OPEN))
+            time.sleep(1.0)
+            self.skills.held = None
         for name, b in starts.items():
             req = self._SetReq()
             req.state.name = name
@@ -546,7 +559,8 @@ class WebControlNode(Node):
         return 200, {"ok": True, "message": "released"}
 
     # ---- tasks: routines, voice commands, tidy up ------------------------------
-    STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "grip", "move", "home", "wait", "tidy", "sort"}
+    STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "grip", "move", "home", "wait", "tidy", "sort",
+                  "stack", "tower", "handover", "undo"}
     # Sorting zones at the front of the table: colour -> y, two slots each (x)
     SORT_ZONES = {"red": -0.25, "green": -0.12, "blue": 0.01, "other": 0.14}
     SORT_SLOTS_X = (0.20, 0.13)
@@ -657,6 +671,21 @@ class WebControlNode(Node):
                         raise RuntimeError(r.get("message", "can't move there"))
                 elif kind == "sort":
                     self._sort()
+                elif kind == "stack":
+                    self._stack(st.get("target", "any"), st.get("on", "any"))
+                elif kind == "tower":
+                    self._tower()
+                elif kind == "handover":
+                    if st.get("target") and not sk.held:
+                        d, label = self._find(st["target"])
+                        self._do_pick(d, label, "touch")
+                    self._task_note("Holding it out for you: pull it to take it")
+                    r = sk.handover()
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "undo":
+                    self._task_note("Undoing the last move")
+                    self._undo()
                 elif kind == "home":
                     self._task_note("Going home")
                     sk.home()
@@ -743,11 +772,90 @@ class WebControlNode(Node):
             r = self.skills.place_on_table(x, y)
             if not r.get("ok"):
                 raise RuntimeError(r.get("error"))
-            self._zone_used[(x, y)] = label
+            self._zone_used[(x, y)] = label  # same (x, y) objects as sort_slots(), so lookups match
             moved += 1
         if self._task_cancel or self.estop:
             raise Cancelled()
         self._task_note(f"Sorted {moved} thing(s) by colour")
+
+    def _base(self, target, exclude_label=None):
+        """A detection to stack onto (no new look: the arm may be holding something)."""
+        target = (target or "any").lower()
+        for d in self.skills.detections.values():
+            label = (self.object_label(d.x, d.y) or f"{d.color} object").lower()
+            if label == exclude_label or label in self._broken_labels():
+                continue
+            if target in ("any", "anything") or target in label or all(w in label for w in target.split()):
+                return d, label
+        raise RuntimeError(f"I can't see {'the ' + target if target != 'any' else 'anything'} to stack on")
+
+    def _stack(self, target, on):
+        d, label = self._find(target)
+        base, base_label = self._base(on, exclude_label=label)  # find it before picking (same look)
+        if not self.skills.can_stack_on(base):  # check BEFORE picking anything up
+            raise RuntimeError(f"the {base_label} has a round top; nothing would stay on it")
+        self._do_pick(d, label, "touch")
+        self._task_note(f"Stacking the {label} on the {base_label}")
+        r = self.skills.place_on(base)
+        if not r.get("ok"):
+            self.skills.put_back()  # don't leave it dangling
+            raise RuntimeError(r.get("error"))
+
+    def _tower(self):
+        """Stack every wooden block on the first one (looking again before each pick)."""
+        seen = self.skills.look()
+        if not seen.get("ok"):
+            raise RuntimeError(seen.get("error", "can't see the table"))
+        blocks = [(d, (self.object_label(d.x, d.y) or "").lower()) for d in self.skills.detections.values()]
+        blocks = [(d, l) for d, l in blocks if "block" in l and l not in self._broken_labels()]
+        if len(blocks) < 2:
+            raise RuntimeError("I need at least two blocks to build a tower")
+        base, base_label = blocks[0]
+        labels = [l for _, l in blocks[1:]]
+        top_z, built = base.height, 1
+        from arm_control.perception import Detection
+        for label in labels:
+            if self._task_cancel or self.estop:
+                raise Cancelled()
+            d, label = self._find(label)  # fresh look: positions change as we build
+            self._do_pick(d, label, "touch")
+            self._task_note(f"Putting the {label} on the tower ({built + 1} high)")
+            top = Detection(id=-2, x=base.x, y=base.y, height=top_z, length=base.length, width=base.width,
+                            yaw=base.yaw, round=False, partial=False, color="", rgb=(0, 0, 0), bbox=(0, 0, 0, 0),
+                            pixels=0, shape="box")
+            r = self.skills.place_on(top)
+            if not r.get("ok"):
+                self.skills.put_back()
+                raise RuntimeError(r.get("error"))
+            top_z += d.height
+            built += 1
+        self._task_note(f"Built a tower {built} blocks high")
+
+    def _undo(self):
+        last = self.skills.moves[-1] if self.skills.moves else None
+        r = self.skills.undo()
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error"))
+        if last and last["kind"] == "table":  # free a sorting slot it may have used
+            self._zone_used.pop(tuple(round(v, 3) for v in last["to"]), None)
+            self._zone_used.pop(last["to"], None)
+
+    def api_handover_pull(self, _body):
+        """Simulator: play the person taking the object, by pulling it towards the front of the table."""
+        name = self.skills.arm.grip_state.get("grasped")
+        if not self.skills.handover_waiting or not name:
+            return 409, {"ok": False, "message": "I'm not holding anything out right now"}
+        # gripper_sim pushes on whatever it holds: towards the person, a bit down, for 0.7 s
+        if not hasattr(self, "_pull_pub"):
+            self._pull_pub = self.create_publisher(Float64MultiArray, "/gripper/pull", 10)
+        if self._pull_pub.get_subscription_count() == 0:
+            return 503, {"ok": False, "message": "the simulator isn't running"}
+        self._pull_pub.publish(Float64MultiArray(data=[12.0, 0.0, -4.0, 0.7]))
+        return 200, {"ok": True, "message": "pulling"}
+
+    def api_memory_forget(self, _body):
+        self.skills.forget_memory()
+        return 200, {"ok": True, "message": "forgot every learned grip"}
 
     # ---- teach by showing ------------------------------------------------------
     def _record(self, steps):
@@ -841,10 +949,15 @@ class WebControlNode(Node):
         elif kind == "pick_failed":
             self._log(kind, "warn", f"Couldn't pick up {thing}: {data.get('reason', '')}")
         elif kind == "placed":
-            self._log(kind, "ok", "Put it in the tray" if data.get("tray") else "Put it down on the table")
+            k = data.get("kind")
+            self._log(kind, "ok", "Put it in the tray" if k == "tray" else "Stacked it" if k == "stack" else "Put it down on the table")
         elif kind == "broken":
             info = next((o for o in self.scene if o["name"] == data["name"]), {})
             self._log(kind, "bad", f"The {info.get('label', data['name'])} broke: squeezed too hard")
+        elif kind == "handover":
+            self._log(kind, "info", f"Holding out the {data.get('label') or 'object'}: pull it to take it")
+        elif kind == "handed_over":
+            self._log(kind, "ok", f"Handed over the {data.get('label') or 'object'}")
         elif kind == "looked":
             self._log(kind, "info", f"Looked at the table: {data['count']} object(s)")
 
@@ -1049,6 +1162,7 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/estop/release": node.api_estop_release,
         "/api/task": node.api_task, "/api/task/stop": node.api_task_stop,
         "/api/record": node.api_record, "/api/settings": node.api_settings, "/api/project": node.api_project,
+        "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
     }
 
     class Handler(BaseHTTPRequestHandler):

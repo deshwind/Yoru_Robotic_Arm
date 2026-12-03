@@ -295,6 +295,7 @@ def camera():
     """Wrist depth camera, in camera_link (lens looks along +Z, same as the gripper)."""
     return [
         box((-0.009, -0.026, -0.012), (0.009, 0.026, 0.010), DARK),
+        box((-0.026, -0.008, -0.004), (-0.009, 0.008, 0.004), GREY),  # bracket back to the gripper body
         rounded_cylinder(0.0065, 0.010, 0.014, (0.08, 0.08, 0.1), f=0.001).transformed(t=(0, -0.012, 0)),
         rounded_cylinder(0.0065, 0.010, 0.014, (0.08, 0.08, 0.1), f=0.001).transformed(t=(0, 0.012, 0)),
         disc(0.0035, 0.0145, (0.25, 0.45, 0.85)).transformed(t=(0, -0.012, 0)),
@@ -458,7 +459,7 @@ def preview(path, meshes):
     poses["finger_l"] = poses["gripper_base"] @ T(t=(0, w, GRIP_BODY))
     poses["finger_r"] = poses["gripper_base"] @ T(rz(math.pi), (0, -w, GRIP_BODY))
     poses["table"] = np.eye(4)
-    poses["camera"] = poses["gripper_base"] @ T(t=(0.036, 0, 0.022))
+    poses["camera"] = poses["gripper_base"] @ T(t=(0.055, 0, 0.022))
 
     # Tiny software renderer: orthographic camera + z-buffer + Gouraud shading.
     from PIL import Image
