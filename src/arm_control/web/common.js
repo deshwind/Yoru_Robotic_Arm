@@ -1,5 +1,5 @@
 /*
- * Arm Studio shared code: talks to the web_control node and draws the robot
+ * Yoru Arm shared code: talks to the web_control node and draws the robot
  * in WebGL. No libraries, no build step. Everything hangs off window.Arm.
  *
  * The 3D view is built from /api/robot (the URDF, parsed by web_control) and
@@ -37,6 +37,10 @@
     chatStop: () => post("/api/chat/stop"),
     chatReset: () => post("/api/chat/reset"),
     chatKey: (key) => post("/api/chat/key", { key }),
+    activity: (after) => getJSON(`/api/activity?after=${after}`),
+    inspect: (u, v, view) => post("/api/inspect", { u, v, view }),
+    skill: (body) => post("/api/skill", body),
+    estopRelease: () => post("/api/estop/release"),
     demo: (action) => post("/api/demo", { action }),
   };
 
@@ -341,6 +345,11 @@
         drag = { x: e.clientX, y: e.clientY, view: { ...this.view, target: [...this.view.target] }, pan: e.shiftKey || e.button === 2 };
         c.setPointerCapture(e.pointerId);
       });
+      // a click (not a drag) on the view: let the page decide what to do with it
+      c.addEventListener("pointerup", (e) => {
+        if (drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5 && e.button === 0 && this.onClick)
+          this.onClick(e.clientX, e.clientY);
+      });
       c.addEventListener("contextmenu", (e) => e.preventDefault());
       c.addEventListener("pointermove", (e) => {
         if (!drag) return;
@@ -362,6 +371,39 @@
         this.view.dist = Math.max(0.4, Math.min(6, this.view.dist * Math.exp(e.deltaY * 0.001)));
         this.draw();
       }, { passive: false });
+    }
+
+    setTheme(theme) {
+      this.t = theme;
+      this.draw();
+    }
+
+    /** World point -> [x, y] in CSS pixels relative to the canvas (or null if behind the camera). */
+    project(p) {
+      if (!this.VP) return null;
+      const m = this.VP, x = p[0], y = p[1], z = p[2];
+      const cx = m[0] * x + m[4] * y + m[8] * z + m[12];
+      const cy = m[1] * x + m[5] * y + m[9] * z + m[13];
+      const cw = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (cw <= 0) return null;
+      const r = this.c.getBoundingClientRect();
+      return [(cx / cw * 0.5 + 0.5) * r.width, (0.5 - cy / cw * 0.5) * r.height];
+    }
+
+    /** The table object under a click, or null. Picks the nearest object centre on screen. */
+    pickObject(clientX, clientY, maxPx = 45) {
+      const r = this.c.getBoundingClientRect(), base = this.state.baseT;
+      let best = null, bestD = maxPx;
+      for (const o of this.state.objects || []) {
+        const spec = this.scene[o.name];
+        if (!spec) continue;
+        const w = [base[12] + o.x, base[13] + o.y, base[14] + o.z];
+        const s = this.project(w);
+        if (!s) continue;
+        const d = Math.hypot(s[0] - (clientX - r.left), s[1] - (clientY - r.top));
+        if (d < bestD) { best = o; bestD = d; }
+      }
+      return best;
     }
 
     resetView() {
@@ -439,6 +481,7 @@
       ];
       const VP = M.mul(M.perspective(38 * D2R, this.c.width / this.c.height, 0.02, 30), M.lookAt(eye, v.target, [0, 0, 1]));
       gl.uniformMatrix4fv(L.uVP, false, VP);
+      this.VP = VP;
       gl.uniform3fv(L.uEye, eye);
       const lt = [0.35, -0.45, 0.82], ll = Math.hypot(...lt);
       gl.uniform3f(L.uLight, lt[0] / ll, lt[1] / ll, lt[2] / ll);

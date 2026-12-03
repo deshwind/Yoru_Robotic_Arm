@@ -4,6 +4,7 @@
 #  - joint_state_broadcaster: reads every joint and publishes /joint_states
 #  - arm_controller: takes a JointTrajectory (list of timed joint targets)
 #    on /arm_controller/joint_trajectory and smoothly drives the 6 arm joints.
+#  - arm_brake: holds the arm still during an emergency stop (see below)
 #  - gripper_controller: passes finger FORCES straight through
 #    (/gripper_controller/commands). The grip_controller node (arm_control)
 #    decides those forces from the flex sensors, so it can grip gently.
@@ -19,6 +20,12 @@ controller_manager:
 
     gripper_controller:
       type: effort_controllers/JointGroupEffortController
+
+    # Emergency-stop "brake": holds every arm joint where it is. Loaded inactive;
+    # web_control swaps it in for arm_controller when STOP is pressed. It only
+    # listens on /arm_brake/commands, so nothing else can move the arm meanwhile.
+    arm_brake:
+      type: position_controllers/JointGroupPositionController
 
 arm_controller:
   ros__parameters:
@@ -46,3 +53,13 @@ gripper_controller:
     joints:
       - left_finger_joint
       - right_finger_joint
+
+arm_brake:
+  ros__parameters:
+    joints:
+      - joint1
+      - joint2
+      - joint3
+      - joint4
+      - joint5
+      - joint6

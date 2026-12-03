@@ -1,66 +1,99 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arm Studio</title>
+<title>Yoru Arm</title>
 <style>
-  :root {
+  :root, [data-theme=dark] {
     --app: #0f0f13; --panel: #17171d; --head: #1f1f27; --line: #2a2a34; --input: #24242d;
+    --sunk: #1b1b22; --deep: #0f0f13; --overlay: #0f0f13cc; --camerabg: #0b0b0e;
     --text: #e2e2e6; --muted: #8c8c99; --accent: #9b87f5; --accent-2: #7c66e8;
     --ok: #4fd1a5; --warn: #f6c453; --bad: #f2667a;
-    --c1: #4e98e2; --c2: #f5774d; --c3: #f7df71; --c4: #5cd6a9; --c5: #c792ea;
+    --c1: #4e98e2; --c2: #f5774d; --c3: #f7df71; --c4: #5cd6a9;
     --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+    --shadow: 0 10px 30px #0009;
+  }
+  [data-theme=light] {
+    --app: #e9ebf0; --panel: #ffffff; --head: #f5f6f8; --line: #dde0e7; --input: #eef0f4;
+    --sunk: #f4f5f8; --deep: #e8eaf0; --overlay: #ffffffd9; --camerabg: #e3e5eb;
+    --text: #1d1f26; --muted: #666b7a; --accent: #6d55e0; --accent-2: #6d55e0;
+    --ok: #138a63; --warn: #a86f00; --bad: #d0344c;
+    --c1: #2f6fc2; --c2: #d65a2c; --c3: #b99a00; --c4: #17946a;
+    --shadow: 0 10px 30px #1d1f2633;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
-  body { background: var(--app); color: var(--text); font: 12.5px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: 44px 1fr; }
+  body { background: var(--app); color: var(--text); font: 12.5px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: 48px 1fr; }
   button, input, textarea, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  body.simple .pro-only { display: none !important; }
+  body.pro .simple-only { display: none !important; }
   /* top bar */
   .top { display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
-  .logo { width: 26px; height: 26px; border-radius: 6px; background: linear-gradient(135deg, var(--accent), #5b45d6); display: grid; place-items: center; }
-  .logo svg { width: 15px; }
-  .crumb { display: flex; align-items: center; gap: 6px; padding: 5px 9px; }
-  .crumb .dim { color: var(--muted); }
-  .src { margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 6px; background: var(--input); font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 14.5px; letter-spacing: .2px; }
+  .logo { width: 28px; height: 28px; border-radius: 7px; background: linear-gradient(135deg, var(--accent), #5b45d6); display: grid; place-items: center; }
+  .logo svg { width: 16px; }
+  .seg { display: inline-flex; background: var(--input); border-radius: 6px; padding: 2px; }
+  .seg button { border: 0; background: none; padding: 3px 11px; border-radius: 5px; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .seg button.on { background: var(--accent-2); color: #fff; }
+  .src { margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 16px; background: var(--input); font-size: 12px; color: var(--muted); }
+  body.pro .src { font-family: var(--mono); border-radius: 6px; }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px #f2667a22; }
   .dot.on { background: var(--ok); box-shadow: 0 0 0 3px #4fd1a522; }
   .clock { font-family: var(--mono); color: var(--muted); }
-  .ibtn { background: none; border: 0; color: var(--muted); width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
+  .ibtn { background: none; border: 0; color: var(--muted); width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; position: relative; }
   .ibtn:hover { background: var(--input); color: var(--text); }
   .ibtn.active { color: var(--accent); background: #9b87f51a; }
-  .ibtn svg { width: 16px; height: 16px; }
+  .ibtn svg { width: 17px; height: 17px; }
+  .badge { position: absolute; top: 2px; right: 2px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--bad); color: #fff; font-size: 10px; font-weight: 700; display: grid; place-items: center; padding: 0 3px; }
+  .bigstop { display: flex; align-items: center; gap: 7px; background: var(--bad); color: #fff; border: 0; border-radius: 8px; padding: 6px 14px; font-weight: 700; cursor: pointer; letter-spacing: .3px; }
+  .bigstop:hover { filter: brightness(1.1); }
+  .bigstop svg { width: 14px; height: 14px; }
+  .bigstop.latched { animation: blink 1s infinite; }
+  .estop { position: absolute; z-index: 40; left: 4px; right: 4px; top: 4px; display: flex; align-items: center; gap: 12px;
+           padding: 10px 14px; border-radius: 8px; background: var(--bad); color: #fff; font-weight: 600; box-shadow: var(--shadow); }
+  .estop svg { width: 22px; height: 22px; flex: none; }
+  .estop span { flex: 1; }
+  .estop small { display: block; font-weight: 400; opacity: .9; }
+  .estop button { background: #fff; color: #b0263c; border: 0; border-radius: 6px; padding: 7px 14px; font-weight: 700; cursor: pointer; }
   /* layout */
   .body { display: grid; grid-template-columns: 44px 1fr; min-height: 0; }
+  body.simple .body { grid-template-columns: 1fr; }
   .rail { background: var(--head); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; }
   .main { position: relative; min-height: 0; display: grid; }
-  .grid { display: grid; gap: 4px; padding: 4px; min-height: 0;
-    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
-    grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
-    grid-template-areas: "view chat teleop" "camera chat tabs"; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-  .panel:focus-within { border-color: #9b87f566; }
-  .ph { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
+  .grid { display: grid; gap: 4px; padding: 4px; min-height: 0; }
+  body.pro .grid { grid-template-areas: "view chat teleop" "camera chat tabs"; }
+  body.simple .grid { grid-template-areas: "view chat" "camera chat"; }
+  body.simple #teleop, body.simple #tabs { display: none; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  body.pro .panel { border-radius: 4px; }
+  .ph { height: 32px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
   .ph .title { font-weight: 600; }
   .ph .topic { font-family: var(--mono); font-size: 11.5px; color: var(--muted); background: var(--input); padding: 2px 7px; border-radius: 4px; border: 0; }
+  .ph .hint { color: var(--muted); font-size: 11.5px; }
   .ph .sp { flex: 1; }
   .pb { flex: 1; min-height: 0; position: relative; }
   #view { grid-area: view; } #camera { grid-area: camera; } #chat { grid-area: chat; } #teleop { grid-area: teleop; } #tabs { grid-area: tabs; }
   canvas { width: 100%; height: 100%; display: block; }
   #c3d { cursor: grab; }
-  .overlay { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); font-size: 11.5px; background: #0f0f13cc; padding: 6px 9px; border-radius: 4px; border: 1px solid var(--line); pointer-events: none; white-space: pre; }
+  .overlay { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 1px; font-size: 12px; background: var(--overlay); padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); pointer-events: none; }
+  body.pro .overlay { font-family: var(--mono); font-size: 11.5px; white-space: pre; }
   .overlay b { color: var(--muted); font-weight: 400; }
-  .hint3d { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: var(--muted); pointer-events: none; }
+  .overlay .hold { color: var(--ok); font-weight: 600; }
+  .hint3d { position: absolute; right: 8px; top: 8px; font-size: 11px; color: var(--muted); pointer-events: none; background: var(--overlay); padding: 3px 8px; border-radius: 4px; }
+  .quick { position: absolute; left: 8px; right: 8px; bottom: 8px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .qbtn { display: inline-flex; align-items: center; gap: 6px; background: var(--overlay); border: 1px solid var(--line); border-radius: 18px; padding: 6px 12px; cursor: pointer; font-weight: 600; font-size: 12px; backdrop-filter: blur(4px); }
+  .qbtn:hover { border-color: var(--accent); }
+  .qbtn.primary { background: var(--accent-2); color: #fff; border-color: var(--accent-2); }
+  .qbtn:disabled { opacity: .45; cursor: default; }
   /* camera */
-  .cam { position: absolute; inset: 0; display: grid; place-items: center; background: #0b0b0e; }
-  .cam img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
-  .cam .none { color: var(--muted); }
-  .seg { display: inline-flex; background: var(--input); border-radius: 4px; padding: 2px; }
-  .seg button { border: 0; background: none; padding: 1px 8px; border-radius: 3px; cursor: pointer; color: var(--muted); font-size: 11.5px; }
-  .seg button.on { background: var(--accent-2); color: #fff; }
+  .cam { position: absolute; inset: 0; display: grid; place-items: center; background: var(--camerabg); }
+  .cam img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; cursor: crosshair; }
+  .cam .none { color: var(--muted); padding: 10px; text-align: center; }
   /* chat */
   .chat { position: absolute; inset: 0; display: flex; flex-direction: column; }
-  .msgs { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth; }
+  .msgs { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; }
   .bubble { max-width: 88%; padding: 9px 12px; border-radius: 12px; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; animation: pop .18s ease-out; }
   @keyframes pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
   .bubble.user { align-self: flex-end; background: var(--accent-2); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
@@ -68,26 +101,26 @@
   .bubble.ai { background: var(--input); border-bottom-left-radius: 4px; }
   .bubble.ai p { margin: 0 0 6px; } .bubble.ai p:last-child { margin: 0; }
   .bubble.ai ul { margin: 2px 0 6px; padding-left: 18px; }
-  .bubble.ai code { font-family: var(--mono); font-size: 12px; background: #0f0f13; padding: 1px 4px; border-radius: 3px; }
-  .bubble.err { background: #f2667a22; border: 1px solid #f2667a55; color: #ffb3bd; }
-  .step { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: #1b1b22; cursor: pointer; user-select: none; }
+  .bubble.ai code { font-family: var(--mono); font-size: 12px; background: var(--deep); padding: 1px 4px; border-radius: 3px; }
+  .bubble.err { background: #f2667a22; border: 1px solid #f2667a66; color: var(--bad); }
+  .step { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--sunk); cursor: pointer; user-select: none; }
   .step .ic { width: 14px; height: 14px; flex: none; display: grid; place-items: center; }
   .step .lbl { color: var(--text); }
   .step .t { margin-left: auto; font-family: var(--mono); font-size: 11px; }
   .step.ok .ic { color: var(--ok); } .step.fail .ic { color: var(--bad); }
   .spin { width: 12px; height: 12px; border: 2px solid #9b87f544; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  .detail { display: none; font: 11px/1.5 var(--mono); white-space: pre-wrap; color: var(--muted); background: #0f0f13; border-radius: 6px; padding: 6px 8px; margin-top: -2px; max-height: 180px; overflow: auto; }
+  .detail { display: none; font: 11px/1.5 var(--mono); white-space: pre-wrap; color: var(--muted); background: var(--deep); border-radius: 6px; padding: 6px 8px; margin-top: -2px; max-height: 180px; overflow: auto; }
   .step.open + .detail { display: block; }
   .shot { width: 220px; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; display: block; }
   .typing { align-self: flex-start; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding: 2px 4px; }
   .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; animation: blink 1.2s infinite; }
   .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
   @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
-  .welcome { color: var(--muted); text-align: center; margin: auto; max-width: 330px; padding: 10px; }
+  .welcome { color: var(--muted); text-align: center; margin: auto; max-width: 340px; padding: 10px; }
   .welcome h3 { color: var(--text); font-size: 15px; margin: 0 0 6px; }
   .chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 8px; }
-  .chip { border: 1px solid var(--line); background: #1b1b22; color: var(--text); border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .chip { border: 1px solid var(--line); background: var(--sunk); border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
   .chip:hover { border-color: var(--accent); }
   .composer { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 10px; border-top: 1px solid var(--line); background: var(--head); }
   .composer textarea { flex: 1; resize: none; min-height: 38px; max-height: 120px; background: var(--input); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 13px; line-height: 1.4; }
@@ -95,16 +128,14 @@
   .round { width: 38px; height: 38px; border-radius: 10px; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--input); color: var(--muted); flex: none; }
   .round svg { width: 18px; height: 18px; }
   .round.send { background: var(--accent-2); color: #fff; }
-  .round.send:disabled { opacity: .4; cursor: default; }
   .round.stop { background: var(--bad); color: #fff; }
   .round.rec { background: var(--bad); color: #fff; animation: blink 1s infinite; }
-  .keybox { margin: 10px 12px; padding: 12px; border: 1px solid #9b87f555; background: #9b87f514; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
-  .keybox[hidden] { display: none; }
+  .keybox { margin: 10px 12px; padding: 12px; border: 1px solid #9b87f566; background: #9b87f514; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
   .keybox .row { display: flex; gap: 6px; }
-  .keybox input { flex: 1; background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+  .keybox input, .setup input { flex: 1; background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
   .keybox small { color: var(--muted); }
-  .keybox a { color: var(--accent); }
-  /* teleop */
+  a { color: var(--accent); }
+  /* teleop (Pro) */
   .form { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
   .field { display: grid; grid-template-columns: 46px 1fr 62px; gap: 8px; align-items: center; }
   .field label { font-family: var(--mono); color: var(--muted); }
@@ -113,10 +144,10 @@
   .sect { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-top: 4px; display: flex; gap: 6px; align-items: baseline; }
   .sect span { text-transform: none; letter-spacing: 0; font-size: 11px; }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .btn { background: var(--input); border: 1px solid var(--line); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+  .btn { background: var(--input); border: 1px solid var(--line); padding: 4px 10px; border-radius: 5px; cursor: pointer; }
   .btn:hover { border-color: var(--muted); }
+  .btn:disabled { opacity: .45; cursor: default; }
   .btn.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; font-weight: 600; }
-  .btn.primary:hover { background: var(--accent); }
   .btn.danger { color: var(--bad); border-color: #f2667a55; }
   .chipbtn { display: inline-flex; align-items: center; gap: 6px; }
   .chipbtn i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
@@ -124,22 +155,21 @@
   .chk { display: flex; gap: 6px; align-items: center; color: var(--muted); }
   .flex { display: grid; grid-template-columns: 54px 1fr 52px; gap: 6px 8px; align-items: center; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
   .meter { height: 8px; background: var(--input); border-radius: 4px; overflow: hidden; }
-  .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), var(--warn), var(--bad)); background-size: 100% 100%; transition: width .1s; }
+  .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), var(--warn), var(--bad)); transition: width .1s; }
   .gstate { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
   .gstate.hold { color: var(--ok); }
   .msg { font-family: var(--mono); font-size: 11.5px; color: var(--ok); min-height: 16px; }
   .msg.bad { color: var(--bad); }
-  /* tabs panel */
+  /* tabs (Pro) */
   .tabs { display: flex; gap: 2px; }
   .tabs button { background: none; border: 0; color: var(--muted); padding: 4px 9px; border-radius: 4px; cursor: pointer; font-weight: 600; }
   .tabs button.on { color: var(--text); background: var(--input); }
   .tab { position: absolute; inset: 0; }
-  .tab[hidden] { display: none; }
   .legend { position: absolute; top: 6px; left: 46px; display: flex; gap: 12px; font-size: 11.5px; pointer-events: none; }
   .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 5px; }
   .tree { position: absolute; inset: 30px 0 0; overflow: auto; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre; }
   .tbar { position: absolute; top: 0; left: 0; right: 0; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-bottom: 1px solid var(--line); }
-  .k { color: #9ecbff; } .n { color: #f7df71; } .s { color: #5cd6a9; } .b { color: #f5774d; } .m { color: var(--muted); }
+  .k { color: var(--c1); } .n { color: var(--c3); } .s { color: var(--c4); } .b { color: var(--c2); } .m { color: var(--muted); }
   textarea.json { flex: 1; min-height: 90px; resize: none; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font: 12px/1.5 var(--mono); }
   select.topic { appearance: none; cursor: pointer; }
   /* resizable layout */
@@ -149,78 +179,131 @@
   .gutter:hover, .gutter.drag { background: #9b87f555; }
   body.resizing { user-select: none; }
   body.resizing canvas, body.resizing img { pointer-events: none; }
-  /* topics drawer */
-  .drawer { position: absolute; z-index: 10; left: 0; top: 0; bottom: 0; width: 340px; background: var(--panel); border-right: 1px solid var(--line); box-shadow: 8px 0 24px #0008; display: flex; flex-direction: column; }
-  .drawer[hidden] { display: none; }
+  /* drawers */
+  .drawer { position: absolute; z-index: 10; top: 0; bottom: 0; width: 340px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; }
+  .drawer.left { left: 0; } .drawer.right { right: 0; }
   .drawer input { margin: 8px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font: 12px var(--mono); }
-  .topics { overflow: auto; flex: 1; }
+  .topics, .history { overflow: auto; flex: 1; }
   .trow { padding: 6px 12px; border-bottom: 1px solid var(--line); }
   .trow .tn { font-family: var(--mono); }
   .trow .tt { color: var(--muted); font-size: 11.5px; display: flex; gap: 10px; }
   .trow .tt span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hrow { display: flex; gap: 10px; padding: 8px 12px; border-bottom: 1px solid var(--line); align-items: flex-start; }
+  .hrow .ic { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 11px; color: #fff; }
+  .hrow .tm { color: var(--muted); font-family: var(--mono); font-size: 11px; margin-left: auto; white-space: nowrap; }
+  .lv-ok { background: var(--ok); } .lv-warn { background: var(--warn); } .lv-bad { background: var(--bad); } .lv-info { background: var(--muted); }
   .keys { display: grid; grid-template-columns: repeat(3, auto); gap: 3px 10px; color: var(--muted); font-size: 11.5px; justify-content: start; }
   kbd { font: 11px var(--mono); background: var(--input); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; color: var(--text); }
   .keys.armed kbd { border-color: #9b87f588; }
-  .lightbox { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; z-index: 50; cursor: zoom-out; }
-  .lightbox[hidden] { display: none; }
+  /* toasts */
+  .toasts { position: fixed; top: 58px; right: 14px; z-index: 60; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .toast { display: flex; align-items: center; gap: 10px; min-width: 240px; max-width: 360px; padding: 10px 14px; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; animation: slide .25s ease-out; pointer-events: auto; }
+  .toast .ic { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; color: #fff; flex: none; font-size: 12px; font-weight: 700; }
+  .toast.out { opacity: 0; transform: translateX(20px); transition: all .3s; }
+  @keyframes slide { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
+  /* click-to-pick popover */
+  .pop { position: fixed; z-index: 70; width: 270px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; display: flex; flex-direction: column; gap: 8px; animation: pop .15s ease-out; }
+  .pop h4 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; text-transform: capitalize; }
+  .pop .tag { font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 10px; text-transform: uppercase; letter-spacing: .5px; }
+  .tag.fragile { background: #f2667a26; color: var(--bad); } .tag.sturdy { background: #4fd1a526; color: var(--ok); } .tag.broken { background: var(--deep); color: var(--muted); }
+  .pop .info { color: var(--muted); font-size: 12px; }
+  .pop .lbl { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-top: 2px; }
+  .pop .row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .pop .btn { padding: 6px 10px; border-radius: 7px; }
+  .pop .btn.wide { flex: 1; }
+  .pop .x { position: absolute; top: 6px; right: 6px; }
+  /* modal */
+  .modal { position: fixed; inset: 0; z-index: 80; background: #000a; display: grid; place-items: center; }
+  .setup { width: min(480px, 94vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 22px; display: flex; flex-direction: column; gap: 14px; }
+  .setup h2 { margin: 0; font-size: 18px; }
+  .setup p { margin: 0; color: var(--muted); }
+  .check { display: flex; gap: 12px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); }
+  .check .st { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 700; color: #fff; background: var(--muted); }
+  .check.ok .st { background: var(--ok); } .check.bad .st { background: var(--warn); }
+  .check b { display: block; } .check small { color: var(--muted); display: block; margin-top: 2px; }
+  .check .row { display: flex; gap: 6px; margin-top: 6px; }
+  .lightbox { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; z-index: 90; cursor: zoom-out; }
   .lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 8px; }
 </style>
 </head>
-<body>
+<body class="simple">
 <div class="top">
-  <div class="logo" title="Arm Studio"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h8M9 20v-5l6-6 4 3"/><circle cx="9" cy="15" r="1.4" fill="#fff"/><circle cx="15" cy="9" r="1.4" fill="#fff"/></svg></div>
-  <div class="crumb"><span class="dim">Layout</span> Smart arm</div>
-  <div class="src"><span class="dot" id="dot"></span><span id="src">http://localhost:8080 &middot; web_control</span></div>
-  <span class="clock" id="clock"></span>
-  <button class="ibtn" title="Stop everything (Esc)" id="topstop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+  <div class="brand"><div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h8M9 20v-5l6-6 4 3"/><circle cx="9" cy="15" r="1.4" fill="#fff"/><circle cx="15" cy="9" r="1.4" fill="#fff"/></svg></div>Yoru Arm</div>
+  <div class="seg" role="group" aria-label="Layout"><button data-mode="simple" title="Chat, camera and 3D view">Simple</button><button data-mode="pro" title="All the engineering panels">Pro</button></div>
+  <div class="src"><span class="dot" id="dot"></span><span id="src">connecting...</span></div>
+  <span class="clock pro-only" id="clock"></span>
+  <button class="ibtn" title="History: what the arm did" id="histbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="badge" id="histbadge" hidden>0</span></button>
+  <button class="ibtn" title="Light / dark theme" id="themebtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+  <button class="ibtn" title="Setup guide" id="helpbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14M12 17.5v.01"/></svg></button>
+  <button class="bigstop" id="topstop" title="Emergency stop: locks the arm until you press Release (Esc)"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>STOP</button>
 </div>
 
 <div class="body">
-  <nav class="rail">
+  <nav class="rail pro-only">
     <button class="ibtn" title="Topics" id="topicsbtn" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
     <button class="ibtn" title="Reset panel layout" id="resetlayout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button>
   </nav>
 
   <div class="main" id="main">
-  <aside class="drawer" id="drawer" hidden>
+  <div class="estop" id="estop" role="alert" hidden>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5v.01"/></svg>
+    <span>EMERGENCY STOP: the arm is locked in place.<small>Nothing can move it (web page, assistant, RViz, scripts). The gripper keeps holding what it has.</small></span>
+    <button id="release" title="Let the arm move again">Release</button>
+  </div>
+  <aside class="drawer left" id="drawer" hidden>
     <div class="ph"><span class="title">Topics</span><span class="topic" id="tcount"></span><span class="sp"></span>
       <button class="ibtn" title="Close" id="closedrawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <input id="tfilter" placeholder="Filter topics" aria-label="Filter topics">
     <div class="topics" id="topics"></div>
   </aside>
+  <aside class="drawer right" id="histdrawer" hidden>
+    <div class="ph"><span class="title">History</span><span class="hint">what the arm did</span><span class="sp"></span>
+      <button class="ibtn" title="Close" id="closehist"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="history" id="history"><div class="trow m">Nothing yet.</div></div>
+  </aside>
   <div class="grid" id="grid">
     <section class="panel" id="view">
-      <div class="ph"><span class="title">3D</span><span class="topic">/robot_description + /joint_states</span><span class="sp"></span>
-        <button class="ibtn" title="Reset view" id="resetview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button></div>
-      <div class="pb"><canvas id="c3d"></canvas>
+      <div class="ph"><span class="title">3D view</span><span class="topic pro-only">/robot_description + /joint_states</span><span class="sp"></span>
+        <button class="ibtn" title="Reset the view" id="resetview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button></div>
+      <div class="pb"><canvas id="c3d" aria-label="3D view of the arm. Click an object to act on it."></canvas>
         <div class="overlay" id="poseov">loading robot...</div>
-        <div class="hint3d">drag: orbit &middot; shift/right-drag: pan &middot; wheel: zoom</div></div>
+        <div class="hint3d"><span class="simple-only">Click an object &middot; drag to turn &middot; scroll to zoom</span><span class="pro-only">click: object &middot; drag: orbit &middot; shift-drag: pan &middot; wheel: zoom</span></div>
+        <div class="quick simple-only">
+          <button class="qbtn" id="q-look" title="Move above the table and take a picture">&#128064; Look</button>
+          <button class="qbtn primary" id="q-tray" hidden title="Put what you're holding in the tray">&#128229; Put in tray</button>
+          <button class="qbtn" id="q-back" hidden title="Put it back where it was">&#8617; Put back</button>
+          <button class="qbtn" id="q-open" title="Open the fingers (drops anything held)">&#9995; Open hand</button>
+          <button class="qbtn" id="q-home" title="Move back to the starting pose">&#127968; Home</button>
+          <button class="qbtn" id="q-reset" title="Put every object back where it started">&#8635; Reset table</button>
+        </div></div>
     </section>
 
     <section class="panel" id="camera">
-      <div class="ph"><span class="title">Wrist camera</span><span class="topic">/wrist_camera/image_raw</span><span class="sp"></span>
-        <div class="seg" role="group" aria-label="Camera view"><button class="on" data-cam="live">Live</button><button data-cam="look">Last look</button></div></div>
-      <div class="pb"><div class="cam"><img id="camimg" alt="Wrist camera"><span class="none" id="camnone">waiting for the camera...</span></div></div>
+      <div class="ph"><span class="title"><span class="simple-only">What the arm sees</span><span class="pro-only">Wrist camera</span></span><span class="topic pro-only">/wrist_camera/image_raw</span><span class="sp"></span>
+        <span class="hint simple-only">click an object</span>
+        <div class="seg" role="group" aria-label="Camera view"><button class="on" data-cam="live" title="Live picture">Live</button><button data-cam="look" title="The last picture the arm analysed, with numbered objects">Last look</button></div></div>
+      <div class="pb"><div class="cam"><img id="camimg" alt="Wrist camera. Click an object to act on it." hidden><span class="none" id="camnone">waiting for the camera...</span></div></div>
     </section>
 
     <section class="panel" id="chat">
-      <div class="ph"><span class="title">Assistant</span><span class="topic" id="model">AI</span><span class="sp"></span>
+      <div class="ph"><span class="title">Assistant</span><span class="topic pro-only" id="model">AI</span><span class="sp"></span>
+        <button class="ibtn" title="Read replies aloud" id="speakbtn" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
         <button class="ibtn" title="API key" id="keybtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg></button>
-        <button class="ibtn" title="New chat" id="newchat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button></div>
+        <button class="ibtn" title="New conversation" id="newchat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button></div>
       <div class="pb"><div class="chat">
         <div class="keybox" id="keybox" hidden>
-          <b>Connect the AI</b>
-          <small>Paste an Anthropic API key (from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>). It's kept in memory only, so you'll paste it again after a restart. To make it permanent, start the simulation with <code>export ANTHROPIC_API_KEY=...</code> set.</small>
+          <b>Connect the assistant</b>
+          <small>Paste an Anthropic API key (from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>). It's kept in memory only; to keep it, start the simulation with <code>ANTHROPIC_API_KEY</code> set.</small>
           <div class="row"><input id="keyin" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave">Use key</button></div>
           <small id="keymsg"></small>
         </div>
         <div class="msgs" id="msgs" aria-live="polite">
-          <div class="welcome" id="welcome"><h3>Tell the arm what to do</h3>It can look at the table with its wrist camera, work out what each object is, and choose a gentle or firm grip using the flex sensors on its fingers.</div>
+          <div class="welcome" id="welcome"><h3>Hi! Tell me what to do.</h3>I can look at the table with my camera, work out what each thing is, and grip gently or firmly using the sensors in my fingers. You can also click an object in the camera or 3D view.</div>
         </div>
         <div class="chips" id="chips"></div>
         <div class="composer">
-          <button class="round" id="mic" title="Speak (Chrome/Edge)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
-          <textarea id="input" rows="1" placeholder="e.g. put the egg in the tray, gently" aria-label="Message"></textarea>
+          <button class="round" id="mic" title="Speak (Chrome / Edge)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <textarea id="input" rows="1" placeholder="e.g. put the egg in the tray, gently" aria-label="Message to the assistant"></textarea>
           <button class="round send" id="send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5l18-8.5L3 3.5v6.6l12 1.9-12 1.9z"/></svg></button>
         </div>
       </div></div>
@@ -228,17 +311,17 @@
 
     <section class="panel" id="teleop">
       <div class="ph"><span class="title">Teleop</span><span class="topic">POST /api/pose</span><span class="sp"></span>
-        <label class="chk" style="padding-right:6px"><input type="checkbox" id="auto" checked> move on change</label></div>
+        <label class="chk" style="padding-right:6px" title="Move the arm as soon as a slider changes"><input type="checkbox" id="auto" checked> move on change</label></div>
       <div class="pb"><div class="form">
         <div class="sect">Gripper <span>flex sensors on the finger pads</span></div>
-        <div class="flex">
+        <div class="flex" title="How hard each finger pad is pressing, in newtons">
           <span>left</span><div class="meter"><i id="fl"></i></div><span id="flv">-- N</span>
           <span>right</span><div class="meter"><i id="fr"></i></div><span id="frv">-- N</span>
         </div>
-        <div class="field"><label for="r-force">force</label><input type="range" id="r-force" min="1" max="20" step="0.5" value="5"><span class="gstate" id="forcev">5 N</span></div>
+        <div class="field" title="Squeeze per finger when you press Grip: 2-3 N fragile, 5-8 N sturdy, 10+ N heavy"><label for="r-force">force</label><input type="range" id="r-force" min="1" max="20" step="0.5" value="5"><span class="gstate" id="forcev">5 N</span></div>
         <div class="btns">
-          <button class="btn" id="gopen">Open</button>
-          <button class="btn" id="ggrip">Grip</button>
+          <button class="btn" id="gopen" title="Open the fingers fully">Open</button>
+          <button class="btn" id="ggrip" title="Close until both pads touch, then hold the force above">Grip</button>
           <span class="gstate" id="gstate">--</span>
         </div>
         <div class="sect">Position <span>metres from the robot base</span></div>
@@ -247,19 +330,19 @@
         <div id="f-rot"></div>
         <div id="f-speed"></div>
         <div class="btns">
-          <button class="btn primary" id="pub">Move</button>
-          <button class="btn" id="sync">Sync from robot</button>
-          <button class="btn" id="home">Home</button>
-          <button class="btn danger" id="stop">Stop</button>
+          <button class="btn primary" id="pub" title="Move to the values above">Move</button>
+          <button class="btn" id="sync" title="Copy the arm's current pose into the sliders">Sync from robot</button>
+          <button class="btn" id="home" title="Back to the starting pose (H)">Home</button>
+          <button class="btn danger" id="stop" title="Stop (Esc)">Stop</button>
         </div>
         <div class="msg" id="tmsg"></div>
         <div class="sect">Objects <span>go above one</span></div>
         <div class="btns" id="objbtns"><span class="m">waiting for Gazebo...</span></div>
         <div class="btns">
-          <button class="btn" id="lower">Lower to grasp</button>
-          <button class="btn" id="lift">Lift</button>
-          <button class="btn" id="resetscene">Reset scene</button>
-          <button class="btn" id="demo">Blocks demo</button>
+          <button class="btn" id="lower" title="Lower the gripper to grasping height">Lower to grasp</button>
+          <button class="btn" id="lift" title="Raise the gripper">Lift</button>
+          <button class="btn" id="resetscene" title="Put every object back where it started">Reset scene</button>
+          <button class="btn" id="demo" title="Put the three wooden blocks in the tray (no AI)">Blocks demo</button>
         </div>
         <div class="sect">Keyboard <span>(not while typing; Shift = fine)</span></div>
         <div class="keys" id="keys">
@@ -297,6 +380,21 @@
   </div>
   </div>
 </div>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
+<div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
+<div class="modal" id="setup" hidden><div class="setup" role="dialog" aria-labelledby="setuptitle">
+  <h2 id="setuptitle">Welcome to Yoru Arm</h2>
+  <p>Three quick checks and you're ready. This updates by itself.</p>
+  <div class="check" id="ck-sim"><span class="st">1</span><div><b>Simulator running</b><small id="ck-sim-t">Start it in a terminal: <code>ros2 launch arm_bringup gazebo.launch.py</code></small></div></div>
+  <div class="check" id="ck-cam"><span class="st">2</span><div><b>Camera working</b><small id="ck-cam-t">The wrist camera picture appears once the simulator is up.</small></div></div>
+  <div class="check" id="ck-ai"><span class="st">3</span><div><b>Assistant connected</b><small id="ck-ai-t">Paste your Anthropic API key so you can give orders in plain words.</small>
+    <div class="row" id="ck-ai-row"><input id="keyin2" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave2">Use key</button></div></div></div>
+  <div class="btns" style="justify-content:space-between">
+    <small class="m">Reopen this any time with the ? button.</small>
+    <button class="btn primary" id="setupdone" style="padding:7px 16px">Start using Yoru Arm</button>
+  </div>
+</div></div>
 <div class="lightbox" id="lightbox" hidden><img id="lbimg" alt="Camera picture"></div>
 
 <script src="common.js"></script>
@@ -306,19 +404,95 @@ const { api, poll, streamer, Viewer3D, fmt, jointMap } = Arm;
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const store = { get: (k, d) => localStorage.getItem("yoru." + k) ?? d, set: (k, v) => localStorage.setItem("yoru." + k, v) };
 let last = null; // latest /api/state
-let sceneInfo = {}; // object name -> {label, height, ...}
+let chatInfo = { available: false, has_key: false };
+let sceneInfo = {};
 api.scene().then((sc) => { for (const o of sc || []) sceneInfo[o.name] = o; }).catch(() => {});
+const nice = (name) => (sceneInfo[name] && sceneInfo[name].label) || name.replace("_", " ");
+
+// ======================================================= mode + theme ====
+const VIEW_THEMES = {
+  dark: { bg: [0.09, 0.09, 0.114], grid: [0.2, 0.2, 0.25], ghost: [0.61, 0.53, 0.96], bad: [0.95, 0.4, 0.48] },
+  light: { bg: [0.965, 0.968, 0.976], grid: [0.82, 0.83, 0.86], ghost: [0.43, 0.33, 0.88], bad: [0.82, 0.2, 0.3] },
+};
+let mode = store.get("mode", "simple"), theme = store.get("theme", "dark");
+function setMode(m) {
+  mode = m;
+  store.set("mode", m);
+  document.body.className = m;
+  document.querySelectorAll("[data-mode]").forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
+  buildGutters();
+  applyLayout();
+  if (viewer) viewer.resize();
+}
+function setTheme(t) {
+  theme = t;
+  store.set("theme", t);
+  document.documentElement.dataset.theme = t;
+  if (viewer) viewer.setTheme(VIEW_THEMES[t]);
+  drawPlot();
+}
+document.querySelectorAll("[data-mode]").forEach((b) => (b.onclick = () => setMode(b.dataset.mode)));
+$("themebtn").onclick = () => setTheme(theme === "dark" ? "light" : "dark");
 
 // ================================================================ 3D ====
 let viewer = null;
 try {
-  viewer = new Viewer3D($("c3d"), { bg: [0.09, 0.09, 0.114], grid: [0.2, 0.2, 0.25], ghost: [0.61, 0.53, 0.96], bad: [0.95, 0.4, 0.48] });
+  viewer = new Viewer3D($("c3d"), VIEW_THEMES[theme]);
   viewer.load();
+  viewer.onClick = (cx, cy) => {
+    const o = viewer.pickObject(cx, cy);
+    if (o) showObjectPopover({ name: o.name, label: nice(o.name), x: o.x, y: o.y, broken: o.broken, fragile: (sceneInfo[o.name] || {}).fragile }, cx, cy);
+    else hidePopover();
+  };
 } catch (e) {
   $("poseov").textContent = "3D view unavailable: " + e.message;
 }
 $("resetview").onclick = () => viewer && viewer.resetView();
+
+// ============================================================ toasts ====
+const ICON = { ok: "&#10003;", warn: "!", bad: "&#9888;", info: "i" };
+function toast(level, text, ms = 4500) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.innerHTML = `<span class="ic lv-${level}">${ICON[level] || "i"}</span><span>${esc(text)}</span>`;
+  $("toasts").appendChild(t);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 300); }, ms);
+}
+
+// =========================================================== history ====
+let actAfter = 0, unseen = 0, firstActivity = true;
+const TOAST_KINDS = new Set(["picked", "placed", "pick_failed", "broken", "stopped", "reset"]);
+function addHistory(e) {
+  const h = $("history");
+  if (h.firstElementChild && h.firstElementChild.classList.contains("m")) h.innerHTML = "";
+  const row = document.createElement("div");
+  row.className = "hrow";
+  const tm = new Date(e.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  row.innerHTML = `<span class="ic lv-${e.level}">${ICON[e.level] || "i"}</span><span>${esc(e.text)}</span><span class="tm">${tm}</span>`;
+  h.prepend(row);
+}
+async function activityPoll() {
+  for (;;) {
+    try {
+      const r = await api.activity(actAfter);
+      for (const e of r.events || []) {
+        addHistory(e);
+        if (!firstActivity && TOAST_KINDS.has(e.kind)) toast(e.level, e.text, e.level === "bad" ? 7000 : 4500);
+        if (!firstActivity && $("histdrawer").hidden) unseen++;
+      }
+      actAfter = r.last ?? actAfter;
+      firstActivity = false;
+      $("histbadge").hidden = !unseen;
+      $("histbadge").textContent = unseen;
+    } catch (e) { /* server restarting */ }
+    await new Promise((res) => setTimeout(res, 600));
+  }
+}
+activityPoll();
+$("histbtn").onclick = () => { const d = $("histdrawer"); d.hidden = !d.hidden; unseen = 0; $("histbadge").hidden = true; };
+$("closehist").onclick = () => ($("histdrawer").hidden = true);
 
 // ============================================================ camera ====
 let camMode = "live", camBusy = false;
@@ -327,20 +501,89 @@ document.querySelectorAll("[data-cam]").forEach((b) => (b.onclick = () => {
   document.querySelectorAll("[data-cam]").forEach((x) => x.classList.toggle("on", x === b));
   refreshCam(true);
 }));
+let camOk = false;
 function refreshCam(force) {
   if (camBusy && !force) return;
   camBusy = true;
   const url = (camMode === "live" ? "/api/camera.jpg" : "/api/camera/annotated.jpg") + "?t=" + Date.now();
   const img = new Image();
-  img.onload = () => { $("camimg").src = img.src; $("camnone").hidden = true; $("camimg").hidden = false; camBusy = false; };
-  img.onerror = () => { $("camnone").textContent = camMode === "live" ? "waiting for the camera..." : "no look yet: ask the assistant to look at the table"; $("camnone").hidden = false; $("camimg").hidden = true; camBusy = false; };
+  img.onload = () => { $("camimg").src = img.src; $("camnone").hidden = true; $("camimg").hidden = false; camBusy = false; camOk = true; };
+  img.onerror = () => {
+    $("camnone").textContent = camMode === "live" ? "waiting for the camera..." : "No look yet. Press “Look” or ask the assistant to look at the table.";
+    $("camnone").hidden = false; $("camimg").hidden = true; camBusy = false;
+    if (camMode === "live") camOk = false;
+  };
   img.src = url;
 }
 setInterval(() => camMode === "live" && refreshCam(), 400);
 refreshCam(true);
-$("camimg").onclick = () => openLightbox($("camimg").src);
-function openLightbox(src) { $("lbimg").src = src; $("lightbox").hidden = false; }
-$("lightbox").onclick = () => ($("lightbox").hidden = true);
+$("camimg").addEventListener("click", async (e) => {
+  const img = $("camimg"), r = img.getBoundingClientRect();
+  const u = (e.clientX - r.left) / r.width * img.naturalWidth, v = (e.clientY - r.top) / r.height * img.naturalHeight;
+  const res = await api.inspect(u, v, camMode);
+  if (!res.ok) { toast("info", res.message === "no object there" ? "Nothing there. Click right on an object." : res.message, 2500); return; }
+  const broken = res.label && last && (last.objects || []).some((o) => o.broken && nice(o.name) === res.label);
+  showObjectPopover({ name: null, label: res.label || `${res.color} object`, x: res.x, y: res.y, fragile: res.fragile,
+                      broken, size: `${Math.round(res.width * 1000)} mm wide, ${Math.round(res.height * 1000)} mm tall` }, e.clientX, e.clientY);
+});
+
+// ============================================== click-to-pick popover ====
+let popTarget = null;
+function hidePopover() { $("pop").hidden = true; popTarget = null; }
+function showObjectPopover(o, cx, cy) {
+  popTarget = o;
+  const p = $("pop");
+  const tag = o.broken ? '<span class="tag broken">broken</span>' : o.fragile === true ? '<span class="tag fragile">fragile</span>' : o.fragile === false ? '<span class="tag sturdy">sturdy</span>' : "";
+  const aiOk = chatInfo.available && chatInfo.has_key;
+  const aiTip = aiOk ? "" : ' disabled title="Connect the assistant first (key icon in the Assistant panel)"';
+  p.innerHTML = `
+    <button class="ibtn x" id="popx" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <h4>${esc(o.label)} ${tag}</h4>
+    <div class="info">${o.size ? esc(o.size) + " &middot; " : ""}${Math.round(o.x * 100)} cm ahead, ${Math.abs(Math.round(o.y * 100))} cm ${o.y >= 0 ? "left" : "right"}</div>
+    <div class="lbl">Ask the assistant</div>
+    <div class="row"><button class="btn primary wide" data-ai="tray"${aiTip}>Put it in the tray</button><button class="btn" data-ai="what"${aiTip}>What is it?</button></div>
+    <div class="lbl">Or pick it up myself</div>
+    <div class="row"><button class="btn" data-f="2.5" title="2.5 N per finger: eggs, glass">Gently</button><button class="btn" data-f="6" title="6 N per finger: blocks, boxes">Normal</button><button class="btn" data-f="12" title="12 N per finger: cans, bottles">Firmly</button></div>
+    <div class="row"><button class="btn wide" data-go="1" title="Move the gripper above it">Move above it</button></div>`;
+  p.hidden = false;
+  const w = 270, h = p.offsetHeight;
+  p.style.left = Math.min(window.innerWidth - w - 10, Math.max(10, cx + 12)) + "px";
+  p.style.top = Math.min(window.innerHeight - h - 10, Math.max(56, cy - 20)) + "px";
+  $("popx").onclick = hidePopover;
+  const where = `(it's about ${Math.round(o.x * 100)} cm ahead and ${Math.abs(Math.round(o.y * 100))} cm to the ${o.y >= 0 ? "left" : "right"})`;
+  p.querySelectorAll("[data-ai]").forEach((b) => (b.onclick = () => {
+    hidePopover();
+    sendChat(b.dataset.ai === "tray" ? `Put the ${o.label} ${where} in the tray.` : `What is the ${o.label} ${where}, and how hard would you grip it?`);
+  }));
+  p.querySelectorAll("[data-f]").forEach((b) => (b.onclick = async () => {
+    hidePopover();
+    toast("info", `Picking up the ${o.label} ${b.textContent.toLowerCase()}...`, 2500);
+    const r = await api.skill({ action: "pick_at", x: o.x, y: o.y, force_n: +b.dataset.f });
+    if (!r.ok && r.message !== "done") toast("warn", r.message);
+  }));
+  p.querySelector("[data-go]").onclick = () => {
+    hidePopover();
+    inputs.x.set(o.x); inputs.y.set(o.y); inputs.z.set(0.18); inputs.roll.set(0); inputs.pitch.set(0); inputs.yaw.set(0);
+    move();
+  };
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!$("pop").hidden && !e.target.closest("#pop, #camimg, #c3d")) hidePopover();
+});
+
+// ====================================================== quick actions ====
+async function quick(body, busyText) {
+  if (busyText) toast("info", busyText, 2000);
+  const r = await api.skill(body);
+  if (!r.ok && r.message && r.message !== "done") toast("warn", r.message);
+  return r;
+}
+$("q-look").onclick = async () => { const r = await quick({ action: "look" }, "Looking at the table..."); if (r.ok) document.querySelector('[data-cam="look"]').click(); };
+$("q-tray").onclick = () => quick({ action: "tray" });
+$("q-back").onclick = () => quick({ action: "put_back" });
+$("q-open").onclick = () => api.gripper({ action: "open" });
+$("q-home").onclick = () => quick({ action: "home" });
+$("q-reset").onclick = () => api.resetBlocks();
 
 // ============================================================== chat ====
 const SUGGESTIONS = [
@@ -351,7 +594,7 @@ const SUGGESTIONS = [
   "How hard are you gripping right now?",
 ];
 const msgs = $("msgs");
-let chatAfter = 0, chatBusy = false, turn = null, aiBubble = null, aiText = "", typing = null, steps = {};
+let chatAfter = 0, chatBusy = false, turn = null, aiBubble = null, aiText = "", turnSpeech = "", typing = null, steps = {};
 function renderChips() {
   $("chips").innerHTML = "";
   for (const s of SUGGESTIONS) {
@@ -397,25 +640,48 @@ function addBubble(cls, html) {
   scroll(cls === "user");
   return b;
 }
+// spoken replies
+let speakOn = store.get("speak", "1") === "1", replaying = true;
+function setSpeak(on) {
+  speakOn = on;
+  store.set("speak", on ? "1" : "0");
+  $("speakbtn").classList.toggle("active", on);
+  $("speakbtn").setAttribute("aria-pressed", on);
+  $("speakbtn").title = on ? "Reading replies aloud (click to mute)" : "Replies are muted (click to read aloud)";
+  if (!on && window.speechSynthesis) speechSynthesis.cancel();
+}
+if (!window.speechSynthesis) $("speakbtn").hidden = true;
+setSpeak(speakOn);
+$("speakbtn").onclick = () => setSpeak(!speakOn);
+function speak(text) {
+  if (!speakOn || replaying || !window.speechSynthesis || !text.trim()) return;
+  const clean = text.replace(/[*`#>_]/g, "").replace(/\s+/g, " ").trim();
+  const u = new SpeechSynthesisUtterance(clean);
+  u.rate = 1.05;
+  speechSynthesis.speak(u);
+}
 function handleEvent(e) {
   if (e.type === "reset") { msgs.querySelectorAll(".turn,.bubble").forEach((x) => x.remove()); $("welcome").hidden = false; turn = aiBubble = null; return; }
-  if (e.type === "user") { addBubble("user", esc(e.text)); setTyping("Thinking..."); return; }
+  if (e.type === "user") { if (window.speechSynthesis) speechSynthesis.cancel(); turnSpeech = ""; addBubble("user", esc(e.text)); setTyping("Thinking..."); return; }
   if (e.type === "status") { setTyping(e.text); return; }
   if (e.type === "text") {
     if (!aiBubble) { aiBubble = addBubble("ai", ""); aiText = ""; }
     aiText += e.text;
+    turnSpeech += e.text;
     aiBubble.innerHTML = md(aiText);
     scroll();
     return;
   }
   if (e.type === "tool") {
-    aiBubble = null; // text after a tool goes in a new bubble
+    aiBubble = null;
+    turnSpeech += " ";
     const s = document.createElement("div");
     s.className = "step";
     s.innerHTML = `<span class="ic"><span class="spin"></span></span><span class="lbl">${esc(e.label)}</span><span class="t"></span>`;
     const d = document.createElement("div");
     d.className = "detail";
     d.textContent = JSON.stringify(e.input, null, 1);
+    s.title = "Click for details";
     s.onclick = () => s.classList.toggle("open");
     ensureTurn().append(s, d);
     steps[e.id] = { s, d };
@@ -443,7 +709,7 @@ function handleEvent(e) {
     return;
   }
   if (e.type === "error") { addBubble("err", esc(e.text)); return; }
-  if (e.type === "done") { endTyping(); turn = null; aiBubble = null; }
+  if (e.type === "done") { endTyping(); turn = null; aiBubble = null; speak(turnSpeech); turnSpeech = ""; }
 }
 function setBusy(b) {
   chatBusy = b;
@@ -458,14 +724,14 @@ async function chatPoll() {
   for (;;) {
     try {
       const r = await api.chat(chatAfter);
-      if (r.events) {
-        if (r.events.length && r.events[0].n > chatAfter + 1 && chatAfter > 0) { /* missed some: fine */ }
-        for (const e of r.events) handleEvent(e);
-        chatAfter = r.last;
-      }
+      for (const e of r.events || []) handleEvent(e);
+      chatAfter = r.last ?? chatAfter;
+      replaying = false; // only speak replies that arrive after the page opened
+      chatInfo = r;
       $("model").textContent = r.model || "AI";
       if (!r.available) { $("keybox").hidden = false; $("keymsg").textContent = r.unavailable_reason; }
-      else if (!r.has_key && $("keybox").dataset.dismissed !== "1") $("keybox").hidden = false;
+      else if (!r.has_key && $("keybox").dataset.dismissed !== "1" && $("setup").hidden) $("keybox").hidden = false;
+      if (r.has_key && !$("keybox").hidden && $("keybox").dataset.dismissed !== "0") $("keybox").hidden = true;
       setBusy(!!r.busy);
     } catch (e) { /* server restarting */ }
     await new Promise((res) => setTimeout(res, chatBusy ? 150 : 500));
@@ -474,7 +740,9 @@ async function chatPoll() {
 chatPoll();
 async function sendChat(text) {
   text = (text || $("input").value).trim();
-  if (!text || chatBusy) return;
+  if (!text) return;
+  if (chatBusy) { toast("info", "Still working on the last request. Press Stop first.", 2500); return; }
+  if (last && last.estop) { toast("warn", "Emergency stop is on. Press Release first.", 3000); return; }
   $("input").value = "";
   autosize();
   setBusy(true);
@@ -489,11 +757,13 @@ $("input").addEventListener("keydown", (e) => {
 });
 $("newchat").onclick = async () => { const r = await api.chatReset(); if (!r.ok) addBubble("err", esc(r.message)); else { renderChips(); $("chips").hidden = false; } };
 $("keybtn").onclick = () => { const k = $("keybox"); k.hidden = !k.hidden; k.dataset.dismissed = k.hidden ? "1" : "0"; if (!k.hidden) $("keyin").focus(); };
-$("keysave").onclick = async () => {
-  const r = await api.chatKey($("keyin").value);
-  $("keymsg").textContent = r.message;
-  if (r.ok) { $("keyin").value = ""; setTimeout(() => { $("keybox").hidden = true; $("keybox").dataset.dismissed = "1"; }, 900); }
-};
+async function saveKey(input, out) {
+  const r = await api.chatKey(input.value);
+  out.textContent = r.message;
+  if (r.ok) { input.value = ""; toast("ok", "Assistant connected"); setTimeout(() => { $("keybox").hidden = true; $("keybox").dataset.dismissed = "1"; }, 900); }
+  return r.ok;
+}
+$("keysave").onclick = () => saveKey($("keyin"), $("keymsg"));
 // speech input (Chrome / Edge)
 const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (Rec) {
@@ -509,19 +779,58 @@ if (Rec) {
     if (e.results[e.results.length - 1].isFinal) sendChat(t);
   };
   rec.onend = () => { listening = false; mic.classList.remove("rec"); };
-  mic.onclick = () => { if (listening) rec.stop(); else { listening = true; mic.classList.add("rec"); rec.start(); } };
+  mic.onclick = () => { if (listening) rec.stop(); else { listening = true; mic.classList.add("rec"); if (window.speechSynthesis) speechSynthesis.cancel(); rec.start(); } };
 }
 
-// ============================================================ teleop ====
+// ======================================================= setup guide ====
+function openSetup() { $("setup").hidden = false; updateSetup(); }
+function closeSetup() { $("setup").hidden = true; store.set("setupDone", "1"); }
+$("helpbtn").onclick = openSetup;
+$("setupdone").onclick = closeSetup;
+$("setup").addEventListener("click", (e) => { if (e.target === $("setup")) closeSetup(); });
+$("keysave2").onclick = async () => { await saveKey($("keyin2"), $("ck-ai-t")); updateSetup(); };
+function mark(id, ok, okText, badText) {
+  $(id).classList.toggle("ok", ok);
+  $(id).classList.toggle("bad", !ok);
+  $(id).querySelector(".st").innerHTML = ok ? "&#10003;" : $(id).querySelector(".st").dataset.n || $(id).querySelector(".st").textContent;
+  const t = $(id + "-t");
+  if (ok) t.innerHTML = okText;
+  else if (badText) t.innerHTML = badText;
+}
+function updateSetup() {
+  if ($("setup").hidden) return;
+  ["ck-sim", "ck-cam", "ck-ai"].forEach((id, i) => ($(id).querySelector(".st").dataset.n = i + 1));
+  mark("ck-sim", !!(last && last.connected), "The simulation is running.",
+       "Start it in a terminal: <code>ros2 launch arm_bringup gazebo.launch.py</code>");
+  mark("ck-cam", camOk, "The wrist camera is sending pictures.", "Waiting for the wrist camera picture...");
+  const ai = chatInfo.available && chatInfo.has_key;
+  mark("ck-ai", ai, "Connected. Try saying “What's on the table?”",
+       chatInfo.available ? null : esc(chatInfo.unavailable_reason || "The assistant isn't installed."));
+  $("ck-ai-row").hidden = ai || !chatInfo.available;
+}
+setInterval(updateSetup, 700);
+if (store.get("setupDone", "0") !== "1") setTimeout(openSetup, 600);
+
+// ====================================================== camera image ====
+$("camimg").addEventListener("dblclick", () => openLightbox($("camimg").src));
+function openLightbox(src) { $("lbimg").src = src; $("lightbox").hidden = false; }
+$("lightbox").onclick = () => ($("lightbox").hidden = true);
+
+// ======================================================= teleop (Pro) ====
 const FIELDS = [
-  ["x", -0.6, 0.7, 0.005, "f-pos"], ["y", -0.6, 0.6, 0.005, "f-pos"], ["z", 0, 0.7, 0.005, "f-pos"],
-  ["roll", -180, 180, 1, "f-rot"], ["pitch", -90, 90, 1, "f-rot"], ["yaw", -180, 180, 1, "f-rot"],
-  ["speed", 0.2, 2, 0.1, "f-speed"],
+  ["x", -0.6, 0.7, 0.005, "f-pos", "Forwards / backwards from the robot base (m)"],
+  ["y", -0.6, 0.6, 0.005, "f-pos", "Left (+) / right (-) of the robot base (m)"],
+  ["z", 0, 0.7, 0.005, "f-pos", "Height of the fingertips' centre above the table (m)"],
+  ["roll", -180, 180, 1, "f-rot", "Tilt the gripper left (+) / right (-), degrees"],
+  ["pitch", -90, 90, 1, "f-rot", "Tilt the fingertips forwards (+) / back (-), degrees"],
+  ["yaw", -180, 180, 1, "f-rot", "Twist the gripper around, degrees"],
+  ["speed", 0.2, 2, 0.1, "f-speed", "How fast to move (1 = normal)"],
 ];
 const inputs = {};
-for (const [k, min, max, step, host] of FIELDS) {
+for (const [k, min, max, step, host, tip] of FIELDS) {
   const row = document.createElement("div");
   row.className = "field";
+  row.title = tip;
   row.innerHTML = `<label for="r-${k}">${k}</label><input type="range" id="r-${k}" min="${min}" max="${max}" step="${step}">
     <input type="number" min="${min}" max="${max}" step="${step}" aria-label="${k} value">`;
   $(host).appendChild(row);
@@ -540,6 +849,7 @@ const onResult = (el) => (res, sent) => {
   if (res.target) ghost = res.target;
   if (res.ok && sent && "roll" in sent) targetPose = sent;
   say(el, res.ok, res.ok ? (res.target ? `ok  joints=[${res.target.map((v) => fmt(v, 0)).join(", ")}]` : res.message) : res.message);
+  if (!res.ok && mode === "simple") toast("warn", res.message);
 };
 const stream = streamer(api.pose, 80, onResult($("tmsg")));
 function onTeleop() { if ($("auto").checked) stream(target()); }
@@ -551,16 +861,19 @@ function sync() {
   synced = true;
 }
 $("sync").onclick = sync;
-const stop = async () => { ghost = null; targetPose = null; say($("tmsg"), true, (await api.stop()).message); };
+const stop = async () => { ghost = null; targetPose = null; if (window.speechSynthesis) speechSynthesis.cancel(); say($("tmsg"), true, (await api.stop()).message); };
+$("release").onclick = async () => {
+  if (!confirm("Is the area around the arm clear?\n\nRelease the emergency stop so the arm can move again?")) return;
+  const r = await api.estopRelease();
+  if (!r.ok) toast("warn", r.message);
+};
 $("stop").onclick = stop;
 $("topstop").onclick = stop;
 $("home").onclick = async () => { onResult($("tmsg"))(await api.home()); setTimeout(sync, 2500); };
-// gripper
 $("r-force").oninput = () => ($("forcev").textContent = $("r-force").value + " N");
 $("gopen").onclick = async () => say($("tmsg"), true, (await api.gripper({ action: "open" })).message);
 $("ggrip").onclick = async () => say($("tmsg"), true, (await api.gripper({ action: "grip", force_n: +$("r-force").value })).message);
 const toggleGrip = () => ((last && last.gripper && last.gripper.mode === "grip") ? $("gopen") : $("ggrip")).click();
-// objects
 let objNames = "";
 function objYaw(o) {
   const [x, y, z, w] = o.q;
@@ -598,14 +911,12 @@ $("demo").onclick = async () => {
   say($("tmsg"), r.ok, r.message);
 };
 
-// ============================================================== tabs ====
+// ========================================================= tabs (Pro) ====
 document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => {
   document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
   for (const t of ["plot", "raw", "publish"]) $("tab-" + t).hidden = t !== b.dataset.tab;
   if (b.dataset.tab === "plot") drawPlot();
 }));
-
-// plot
 const hist = [];
 const plotC = $("cplot"), pctx = plotC.getContext("2d");
 const SERIES = {
@@ -619,7 +930,7 @@ function drawLegend() {
 $("series").onchange = () => { drawLegend(); drawPlot(); };
 drawLegend();
 function drawPlot() {
-  if ($("tab-plot").hidden) return;
+  if (mode !== "pro" || $("tab-plot").hidden) return;
   const dpr = devicePixelRatio || 1, r = plotC.getBoundingClientRect();
   if (!r.width) return;
   if (plotC.width !== Math.round(r.width * dpr)) { plotC.width = Math.round(r.width * dpr); plotC.height = Math.round(r.height * dpr); }
@@ -632,14 +943,14 @@ function drawPlot() {
   const x = (t) => L + (1 - (now - t) / win) * (W - L - R);
   pctx.font = "10.5px " + css("--mono"); pctx.textAlign = "right"; pctx.textBaseline = "middle";
   for (let v = S.lo; v <= S.hi; v += S.step) {
-    pctx.strokeStyle = v === 0 ? "#3a3a46" : "#25252e"; pctx.lineWidth = 1;
+    pctx.strokeStyle = css("--line"); pctx.lineWidth = v === 0 ? 1.5 : 1;
     pctx.beginPath(); pctx.moveTo(L, y(v)); pctx.lineTo(W - R, y(v)); pctx.stroke();
     pctx.fillStyle = css("--muted"); pctx.fillText(v, L - 6, y(v));
   }
   pctx.textAlign = "center";
   for (let s = 0; s <= win; s += win / 4) pctx.fillText(s ? `-${s}s` : "now", x(now - s), H - 9);
   pctx.save(); pctx.beginPath(); pctx.rect(L, T, W - L - R, H - T - B); pctx.clip();
-  if (S.target) { // dashed: the force the controller is holding
+  if (S.target) {
     pctx.strokeStyle = css("--muted"); pctx.setLineDash([5, 4]); pctx.lineWidth = 1; pctx.beginPath();
     let started = false;
     for (const h of hist) { if (now - h.t > win + 1) continue; const p = [x(h.t), y(h[S.target] || 0)]; started ? pctx.lineTo(...p) : pctx.moveTo(...p); started = true; }
@@ -665,8 +976,6 @@ function drawPlot() {
   pctx.restore();
 }
 new ResizeObserver(drawPlot).observe(plotC);
-
-// raw messages
 function tree(v, ind = "") {
   if (Array.isArray(v)) {
     if (v.every((x) => typeof x !== "object" || x === null)) return "[" + v.map((x) => tree(x)).join(", ") + "]";
@@ -681,7 +990,7 @@ function tree(v, ind = "") {
 }
 let rawTick = 0;
 function drawRaw(s) {
-  if ($("tab-raw").hidden || $("pause").checked || ++rawTick % 3) return;
+  if (mode !== "pro" || $("tab-raw").hidden || $("pause").checked || ++rawTick % 3) return;
   const topic = $("rawtopic").value;
   let msg;
   if (topic === "/joint_states") {
@@ -696,8 +1005,6 @@ function drawRaw(s) {
   else msg = s.last_command;
   $("tree").innerHTML = tree(msg).replace(/^\n/, "");
 }
-
-// publish
 function fillJSON() {
   const p = last && last.pose, kind = $("ptopic").value;
   let body;
@@ -719,30 +1026,37 @@ $("send2").onclick = async () => {
 };
 
 // ============================================================ layout ====
-const LAYOUT_KEY = "armstudio.layout.v2";
-const DEFAULT_LAYOUT = { cols: [1.2, 1.1, 0.9], rows: [1.25, 1] };
-let layout = (() => {
-  try {
-    const l = JSON.parse(localStorage.getItem(LAYOUT_KEY));
-    if (l && l.cols.length === 3 && l.rows.length === 2) return l;
-  } catch (e) { /* ignore */ }
-  return structuredClone(DEFAULT_LAYOUT);
-})();
+// Each mode has its own resizable layout, remembered in localStorage.
+const LAYOUTS = {
+  pro: { cols: [1.2, 1.1, 0.9], rows: [1.25, 1],
+         gutters: [["v", "cols", 0, "view", "chat"], ["v", "cols", 1, "chat", "teleop"], ["h", "rows", 0, "view", "camera"], ["h", "rows", 0, "teleop", "tabs"]] },
+  simple: { cols: [1.35, 1], rows: [1.15, 1],
+            gutters: [["v", "cols", 0, "view", "chat"], ["h", "rows", 0, "view", "camera"]] },
+};
 const grid = $("grid"), main = $("main");
-function gutterEl(kind) {
-  const d = document.createElement("div");
-  d.className = "gutter " + kind;
-  d.setAttribute("role", "separator");
-  d.title = "Drag to resize";
-  main.appendChild(d);
-  return d;
+let layout, gutters = [];
+function loadLayout() {
+  const def = LAYOUTS[mode];
+  try {
+    const l = JSON.parse(store.get("layout." + mode, "null"));
+    if (l && l.cols.length === def.cols.length && l.rows.length === def.rows.length) return l;
+  } catch (e) { /* ignore */ }
+  return { cols: [...def.cols], rows: [...def.rows] };
 }
-const gutters = [
-  { el: gutterEl("v"), axis: "cols", i: 0, a: "view", b: "chat" },
-  { el: gutterEl("v"), axis: "cols", i: 1, a: "chat", b: "teleop" },
-  { el: gutterEl("h"), axis: "rows", i: 0, a: "view", b: "camera" },
-  { el: gutterEl("h"), axis: "rows", i: 0, a: "teleop", b: "tabs" },
-];
+function buildGutters() {
+  gutters.forEach((g) => g.el.remove());
+  layout = loadLayout();
+  gutters = LAYOUTS[mode].gutters.map(([kind, axis, i, a, b]) => {
+    const el = document.createElement("div");
+    el.className = "gutter " + kind;
+    el.setAttribute("role", "separator");
+    el.title = "Drag to resize";
+    main.appendChild(el);
+    const g = { el, axis, i, a, b };
+    el.addEventListener("pointerdown", (e) => startDrag(g, e));
+    return g;
+  });
+}
 function applyLayout() {
   grid.style.gridTemplateColumns = layout.cols.map((f) => `minmax(0, ${f}fr)`).join(" ");
   grid.style.gridTemplateRows = layout.rows.map((f) => `minmax(0, ${f}fr)`).join(" ");
@@ -750,46 +1064,42 @@ function applyLayout() {
 }
 function placeGutters() {
   const m = main.getBoundingClientRect(), r = (id) => $(id).getBoundingClientRect();
-  const put = (el, left, top, w, h) => Object.assign(el.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
-  const view = r("view"), cam = r("camera"), chat = r("chat"), tel = r("teleop"), tabs = r("tabs");
-  put(gutters[0].el, (view.right + chat.left) / 2 - 4 - m.left, chat.top - m.top, 8, chat.height);
-  put(gutters[1].el, (chat.right + tel.left) / 2 - 4 - m.left, chat.top - m.top, 8, chat.height);
-  put(gutters[2].el, view.left - m.left, (view.bottom + cam.top) / 2 - 4 - m.top, view.width, 8);
-  put(gutters[3].el, tel.left - m.left, (tel.bottom + tabs.top) / 2 - 4 - m.top, tel.width, 8);
+  for (const g of gutters) {
+    const A = r(g.a), B = r(g.b);
+    if (g.axis === "cols") Object.assign(g.el.style, { left: (A.right + B.left) / 2 - 4 - m.left + "px", top: B.top - m.top + "px", width: "8px", height: B.height + "px" });
+    else Object.assign(g.el.style, { left: A.left - m.left + "px", top: (A.bottom + B.top) / 2 - 4 - m.top + "px", width: A.width + "px", height: "8px" });
+  }
 }
-for (const g of gutters) {
-  g.el.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    g.el.setPointerCapture(e.pointerId);
-    g.el.classList.add("drag");
-    document.body.classList.add("resizing");
-    const horiz = g.axis === "cols";
-    const ra = $(g.a).getBoundingClientRect(), rb = $(g.b).getBoundingClientRect();
-    const sizeA = horiz ? ra.width : ra.height, total = sizeA + (horiz ? rb.width : rb.height);
-    const start = horiz ? e.clientX : e.clientY;
-    const arr = layout[g.axis], sumF = arr[g.i] + arr[g.i + 1], MIN = 140;
-    const moveG = (ev) => {
-      const a = Math.max(MIN, Math.min(total - MIN, sizeA + (horiz ? ev.clientX : ev.clientY) - start));
-      arr[g.i] = (sumF * a) / total;
-      arr[g.i + 1] = sumF - arr[g.i];
-      applyLayout();
-    };
-    const up = () => {
-      g.el.removeEventListener("pointermove", moveG);
-      g.el.removeEventListener("pointerup", up);
-      g.el.classList.remove("drag");
-      document.body.classList.remove("resizing");
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
-    };
-    g.el.addEventListener("pointermove", moveG);
-    g.el.addEventListener("pointerup", up);
-  });
+function startDrag(g, e) {
+  e.preventDefault();
+  g.el.setPointerCapture(e.pointerId);
+  g.el.classList.add("drag");
+  document.body.classList.add("resizing");
+  const horiz = g.axis === "cols";
+  const ra = $(g.a).getBoundingClientRect(), rb = $(g.b).getBoundingClientRect();
+  const sizeA = horiz ? ra.width : ra.height, total = sizeA + (horiz ? rb.width : rb.height);
+  const start = horiz ? e.clientX : e.clientY;
+  const arr = layout[g.axis], sumF = arr[g.i] + arr[g.i + 1], MIN = 140;
+  const moveG = (ev) => {
+    const a = Math.max(MIN, Math.min(total - MIN, sizeA + (horiz ? ev.clientX : ev.clientY) - start));
+    arr[g.i] = (sumF * a) / total;
+    arr[g.i + 1] = sumF - arr[g.i];
+    applyLayout();
+  };
+  const up = () => {
+    g.el.removeEventListener("pointermove", moveG);
+    g.el.removeEventListener("pointerup", up);
+    g.el.classList.remove("drag");
+    document.body.classList.remove("resizing");
+    store.set("layout." + mode, JSON.stringify(layout));
+  };
+  g.el.addEventListener("pointermove", moveG);
+  g.el.addEventListener("pointerup", up);
 }
 new ResizeObserver(placeGutters).observe(grid);
-$("resetlayout").onclick = () => { layout = structuredClone(DEFAULT_LAYOUT); localStorage.removeItem(LAYOUT_KEY); applyLayout(); };
-applyLayout();
+$("resetlayout").onclick = () => { localStorage.removeItem("yoru.layout." + mode); layout = loadLayout(); applyLayout(); };
 
-// ============================================================ topics ====
+// ====================================================== topics (Pro) ====
 let topicList = null, topicsTimer = null;
 function renderTopics() {
   if (!topicList) { $("topics").innerHTML = '<div class="trow m">web_control not reachable</div>'; return; }
@@ -822,7 +1132,17 @@ const KEYS = {
 };
 let keyFlash = null;
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if (!$("lightbox").hidden) $("lightbox").hidden = true; else if (!$("drawer").hidden) toggleDrawer(false); else { stop(); api.chatStop(); } return; }
+  if (e.key === "Escape") {
+    if (!$("lightbox").hidden) $("lightbox").hidden = true;
+    else if (!$("pop").hidden) hidePopover();
+    else if (!$("setup").hidden) closeSetup();
+    else if (!$("drawer").hidden) toggleDrawer(false);
+    else if (!$("histdrawer").hidden) $("histdrawer").hidden = true;
+    else { stop(); api.chatStop(); }
+    return;
+  }
+  // Moving the arm from the keyboard is a Pro-mode feature, so stray keys can't surprise anyone
+  if (mode !== "pro") return;
   if (e.target.closest("textarea, select, input[type=number], input[type=password], input:not([type])") || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === " ") { e.preventDefault(); if (!e.repeat) toggleGrip(); return; }
   if (e.key.toLowerCase() === "h") { $("home").click(); return; }
@@ -838,12 +1158,25 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ============================================================== loop ====
+function friendlyHand(g, s) {
+  const f = g.force_n || [0, 0], squeeze = (f[0] + f[1]) / 2;
+  if (g.holding) {
+    const what = g.grasped ? `the ${nice(g.grasped)}` : "something";
+    return `<span class="hold">Holding ${esc(what)}</span> &middot; squeezing ${fmt(squeeze)} N`;
+  }
+  if (g.missed) return "Hand closed on nothing";
+  return g.mode === "grip" ? "Hand closing..." : `Hand open (${fmt(g.width_mm, 0)} mm)`;
+}
 setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString([], { hour12: false })), 500);
+setTheme(theme);
+setMode(mode);
 poll((s) => {
   last = s;
   const on = !!(s && s.connected);
   $("dot").classList.toggle("on", on);
-  $("src").textContent = !s ? "http://localhost:8080 · disconnected" : on ? "http://localhost:8080 · web_control" : "http://localhost:8080 · no /joint_states";
+  $("src").textContent = mode === "pro"
+    ? (!s ? "http://localhost:8080 · disconnected" : on ? "http://localhost:8080 · web_control" : "http://localhost:8080 · no /joint_states")
+    : (!s ? "Can't reach Yoru Arm" : s.estop ? "Emergency stop" : on ? (s.busy ? "Working..." : "Ready") : "Simulator not running");
   if (!s || !s.joints) return;
   if (!synced) { sync(); fillJSON(); }
   const p = s.pose, g = s.gripper || {};
@@ -857,18 +1190,33 @@ poll((s) => {
   });
   $("fl").style.width = Math.min(100, f[0] / 20 * 100) + "%"; $("flv").textContent = fmt(f[0]) + " N";
   $("fr").style.width = Math.min(100, f[1] / 20 * 100) + "%"; $("frv").textContent = fmt(f[1]) + " N";
-  const holdTxt = g.holding ? `holding${g.grasped ? " " + g.grasped.replace("_", " ") : ""}${g.object_width_mm ? ` (${fmt(g.object_width_mm, 0)} mm wide)` : ""}` : g.missed ? "closed on nothing" : (g.mode || "--");
+  const holdTxt = g.holding ? `holding${g.grasped ? " " + nice(g.grasped) : ""}${g.object_width_mm ? ` (${fmt(g.object_width_mm, 0)} mm wide)` : ""}` : g.missed ? "closed on nothing" : (g.mode || "--");
   $("gstate").textContent = `${fmt(g.width_mm, 0)} mm · ${holdTxt}`;
   $("gstate").classList.toggle("hold", !!g.holding);
   renderObjButtons(s.objects || []);
   $("demo").textContent = s.demo.running ? "Stop demo" : "Blocks demo";
-  const broken = (s.objects || []).filter((o) => o.broken).map((o) => o.name);
-  $("poseov").innerHTML =
-    `<b>x </b>${fmt(p.x * 100).padStart(7)} cm   <b>roll  </b>${fmt(p.roll).padStart(7)}°\n` +
-    `<b>y </b>${fmt(p.y * 100).padStart(7)} cm   <b>pitch </b>${fmt(p.pitch).padStart(7)}°\n` +
-    `<b>z </b>${fmt(p.z * 100).padStart(7)} cm   <b>yaw   </b>${fmt(p.yaw).padStart(7)}°\n` +
-    `<b>flex </b>${fmt(f[0])} / ${fmt(f[1])} N  ${g.holding ? "holding" : ""}` +
-    (broken.length ? `\n<b>broken </b>${esc(broken.join(", "))}` : "");
+  // emergency stop: banner, blinking button, everything that moves the arm disabled
+  $("estop").hidden = !s.estop;
+  $("topstop").classList.toggle("latched", !!s.estop);
+  $("topstop").lastChild.textContent = s.estop ? "STOPPED" : "STOP";
+  for (const b of document.querySelectorAll("#teleop .btn:not(#stop), .quick .qbtn:not(#q-reset)")) b.disabled = !!s.estop;
+  // quick actions follow what the arm is doing
+  $("q-tray").hidden = !s.holding;
+  $("q-back").hidden = !s.can_put_back;
+  for (const id of ["q-look", "q-tray", "q-back", "q-home", "q-open"]) $(id).disabled = !!s.busy || !!s.estop;
+  const broken = (s.objects || []).filter((o) => o.broken).map((o) => nice(o.name));
+  if (mode === "pro") {
+    $("poseov").innerHTML =
+      `<b>x </b>${fmt(p.x * 100).padStart(7)} cm   <b>roll  </b>${fmt(p.roll).padStart(7)}°\n` +
+      `<b>y </b>${fmt(p.y * 100).padStart(7)} cm   <b>pitch </b>${fmt(p.pitch).padStart(7)}°\n` +
+      `<b>z </b>${fmt(p.z * 100).padStart(7)} cm   <b>yaw   </b>${fmt(p.yaw).padStart(7)}°\n` +
+      `<b>flex </b>${fmt(f[0])} / ${fmt(f[1])} N  ${g.holding ? "holding" : ""}` +
+      (broken.length ? `\n<b>broken </b>${esc(broken.join(", "))}` : "");
+  } else {
+    $("poseov").innerHTML = `<span>${friendlyHand(g, s)}</span>` +
+      `<span><b>Gripper ${fmt(p.z * 100, 0)} cm above the table</b></span>` +
+      (broken.length ? `<span style="color:var(--bad)">Broken: ${esc(broken.join(", "))}</span>` : "");
+  }
   drawPlot();
   drawRaw(s);
 });

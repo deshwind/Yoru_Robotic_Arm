@@ -49,6 +49,9 @@ class RobotSkills:
         self.held: Optional[dict] = None  # what the gripper is holding (from pick)
         self.broken: List[str] = []  # objects reported broken by the simulator
         self._tray_next = 0
+        self.last_pick_xy: Optional[tuple] = None  # where the held object came from ("put it back")
+        # notify(kind, data): tells the UI what happened (picked, placed, pick_failed, broken, looked)
+        self.notify = lambda kind, data: None
         self._rgb = self._depth = self._info = None
         self._rgb_time = 0.0
         node.create_subscription(Image, f"{CAMERA}/image_raw", self._on_rgb, qos_profile_sensor_data)
@@ -71,6 +74,7 @@ class RobotSkills:
     def _on_broken(self, msg: String):
         if msg.data not in self.broken:
             self.broken.append(msg.data)
+            self.notify("broken", {"name": msg.data})
 
     def latest_image(self) -> Optional[np.ndarray]:
         return self._rgb
@@ -120,6 +124,7 @@ class RobotSkills:
             self.detections = {d.id: d for d in dets}
             self.last_look_time = time.monotonic()
             self.last_image_b64 = image_to_base64(annotate(rgb, dets))
+            self.notify("looked", {"count": len(dets)})
             held = f"; the gripper is holding object #{self.held['id']}" if self.held else ""
             return {
                 "ok": True,
@@ -131,6 +136,18 @@ class RobotSkills:
 
     def pick(self, object_id: int, force_n: float) -> dict:
         """Pick up a detected object, squeezing with force_n newtons per finger."""
+        d = self.detections.get(int(object_id))
+        res = self._pick(object_id, force_n)
+        where = {"x": d.x, "y": d.y} if d else {}
+        if res.get("ok"):
+            self.last_pick_xy = (d.x, d.y)
+            self.notify("picked", {**where, "force_n": res["grip_force_n"], "width_mm": res.get("object_width_mm"),
+                                   "flex_force_n": res.get("flex_force_n")})
+        else:
+            self.notify("pick_failed", {**where, "reason": res.get("error", "")})
+        return res
+
+    def _pick(self, object_id: int, force_n: float) -> dict:
         with self.lock:
             self.arm.reset_cancel()
             d = self.detections.get(int(object_id))
@@ -189,6 +206,7 @@ class RobotSkills:
         self.arm.move_pose(x, y, travel, straight=True)
         self.held = None
         self.detections = {}  # the table changed: look again before the next pick
+        self.notify("placed", {"x": x, "y": y, "tray": surface_z > 0})
         return {"ok": True, "placed": held["id"], "at": [round(x, 3), round(y, 3)]}
 
     def place_in_tray(self) -> dict:
@@ -204,6 +222,24 @@ class RobotSkills:
             if math.hypot(x - TRAY[0], y - TRAY[1]) < 0.12:
                 return {"ok": False, "error": "that's the tray; use place_in_tray"}
             return self._release_at(float(x), float(y), 0.0)
+
+    def pick_at(self, x: float, y: float, force_n: float) -> dict:
+        """Look, find the object nearest (x, y) and pick it up (used by click-to-pick)."""
+        seen = self.look()
+        if not seen.get("ok"):
+            return seen
+        if not self.detections:
+            return {"ok": False, "error": "the camera sees nothing on the table"}
+        d = min(self.detections.values(), key=lambda o: math.hypot(o.x - x, o.y - y))
+        if math.hypot(d.x - x, d.y - y) > 0.05:
+            return {"ok": False, "error": "nothing there any more; it may have moved"}
+        return self.pick(d.id, force_n)
+
+    def put_back(self) -> dict:
+        """Put the held object back where it was picked up."""
+        if not self.held or not self.last_pick_xy:
+            return {"ok": False, "error": "not holding anything"}
+        return self.place_on_table(*self.last_pick_xy)
 
     def move_to(self, x, y, z, roll=0.0, pitch=0.0, yaw=0.0) -> dict:
         with self.lock:

@@ -6,7 +6,7 @@ Generate the simulation world (objects on the table) from one list.
 
 Writes:
   worlds/table.world   Gazebo world: physics, light, the objects (+ fragile plugins)
-  worlds/scene.json    the same objects for Arm Studio's 3D view
+  worlds/scene.json    the same objects for Yoru Arm's 3D view
 
 Positions are in base_link (the table top under the robot), metres.
 break_force: squeeze harder than this (newtons, any finger) and the object

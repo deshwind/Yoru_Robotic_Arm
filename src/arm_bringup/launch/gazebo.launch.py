@@ -94,17 +94,18 @@ def generate_launch_description():
         output="screen",
     )
 
-    def spawner(name):
+    def spawner(name, *extra):
         return Node(
             package="controller_manager",
             executable="spawner",
-            arguments=[name, "--controller-manager", "/controller_manager"],
+            arguments=[name, "--controller-manager", "/controller_manager", *extra],
             output="screen",
         )
 
     jsb = spawner("joint_state_broadcaster")
     arm = spawner("arm_controller")
     gripper = spawner("gripper_controller")
+    brake = spawner("arm_brake", "--inactive")  # emergency-stop brake, swapped in by web_control
 
     ik_node = Node(
         package="arm_control", executable="ik_node", parameters=[sim_time],
@@ -139,5 +140,5 @@ def generate_launch_description():
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[jsb])),
         RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[arm])),
         RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[gripper])),
-        RegisterEventHandler(OnProcessExit(target_action=gripper, on_exit=[grip_node, ik_node, slider_node, rviz_node, web_node])),
+        RegisterEventHandler(OnProcessExit(target_action=gripper, on_exit=[brake, grip_node, ik_node, slider_node, rviz_node, web_node])),
     ])

@@ -10,6 +10,9 @@ press, so the gripper can:
     flex readings                                    a metal can 15 N)
   * notice when it closed on nothing, or when the force drops (slipping)
 
+While /estop (std_msgs/Bool) is true the gripper keeps its current grip and
+ignores commands, so an emergency stop never drops what the arm is holding.
+
 Commands, on /gripper/command (std_msgs/String, JSON):
     {"action": "open", "width_mm": 80}     move fingers to an opening (position control)
     {"action": "grip", "force_n": 4.0}     close and hold 4 N per finger
@@ -31,7 +34,7 @@ from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Float64MultiArray, String
+from std_msgs.msg import Bool, Float64MultiArray, String
 
 from arm_control.kinematics import GRIPPER_JOINTS, GRIPPER_OPEN
 
@@ -57,6 +60,7 @@ class GripController(Node):
         self.object_width = None
         self.grasped = ""
         self._steps_closed = 0
+        self.estop = False  # emergency stop: keep doing what we do now, ignore new commands
 
         self.cmd_pub = self.create_publisher(Float64MultiArray, "/gripper_controller/commands", 10)
         self.state_pub = self.create_publisher(String, "/gripper/state", 10)
@@ -65,6 +69,7 @@ class GripController(Node):
         self.create_subscription(String, "/gripper/command", self._on_command, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/gripper/grasped", self._on_grasped, latched)
+        self.create_subscription(Bool, "/estop", self._on_estop, latched)
         self.create_timer(1.0 / RATE_HZ, self._control)
         self.create_timer(0.05, self._publish_state)
         self.get_logger().info("grip controller ready (commands on /gripper/command)")
@@ -86,7 +91,15 @@ class GripController(Node):
     def _on_grasped(self, msg: String):
         self.grasped = msg.data
 
+    def _on_estop(self, msg: Bool):
+        self.estop = bool(msg.data)
+        if self.estop:
+            self.get_logger().warn("EMERGENCY STOP: holding the current grip, ignoring commands")
+
     def _on_command(self, msg: String):
+        if self.estop:
+            self.get_logger().warn(f"ignored {msg.data!r}: emergency stop is on")
+            return
         try:
             cmd = json.loads(msg.data)
             action = cmd.get("action")
@@ -153,6 +166,7 @@ class GripController(Node):
             "object_width_mm": round(1000 * self.object_width, 1) if self.object_width else None,
             "missed": self.mode == "grip" and self._steps_closed > RATE_HZ * 0.3,
             "grasped": self.grasped,
+            "estop": self.estop,
         }
         self.state_pub.publish(String(data=json.dumps(state)))
 

@@ -37,7 +37,7 @@ source install/setup.bash
 ## Run
 
 ```bash
-ros2 launch arm_bringup gazebo.launch.py                # Gazebo + RViz + IK marker + Arm Studio web UI
+ros2 launch arm_bringup gazebo.launch.py                # Gazebo + RViz + IK marker + Yoru Arm web UI
 ros2 launch arm_bringup gazebo.launch.py sliders:=true  # ...plus the joint slider window
 ros2 launch arm_bringup gazebo.launch.py gui:=false     # no Gazebo window (faster)
 ros2 launch arm_bringup gazebo.launch.py web:=false     # without the web UI
@@ -92,20 +92,32 @@ fingers opening along Y. `yaw` twists it, `pitch` tilts the fingertips forward
 (90 = pointing straight ahead), `roll` tilts them left. Positions are metres in
 `base_link`, which sits on the table top under the robot.
 
-## Arm Studio (web UI)
+## Yoru Arm (web UI)
 
-Open **http://localhost:8080** while the Gazebo launch is running.
+Open **http://localhost:8080** while the Gazebo launch is running. A short setup guide
+appears the first time (reopen it with the **?** button).
 
-- **3D**: WebGL view using the same meshes as Gazebo, live blocks, see-through "ghost" of the target pose
-- **Teleop**: x / y / z and roll / pitch / yaw sliders, gripper open/close/width, go-above-block buttons,
-  run the pick & place demo, reset the blocks
-- **Plot**: tool orientation or position over time, dashed lines = target
-- **Raw Messages**: joint states, tool pose, gripper, blocks, last command, demo log
-- **Publish**: send JSON straight to the API
-- **Topics** (sidebar): live ROS topic list. Panels resize by dragging the gaps.
+**Simple mode** (default): the 3D view, what the arm sees, and the assistant.
+- **Click any object** in the camera picture or the 3D view: ask the assistant to put it in
+  the tray / say what it is, or pick it up yourself *gently* (2.5 N), *normally* (6 N) or *firmly* (12 N)
+- Quick buttons: Look, Put in tray, Put back, Open hand, Home, Reset table
+- Pop-up notifications (picked, placed, broke...) and a **History** of everything the arm did
+- Spoken replies (speaker icon to mute), voice input in Chrome/Edge, light/dark theme
 
-Keyboard: `W/S` x, `A/D` y, `R/F` z, `J/L` roll, `I/K` pitch, `U/O` yaw, `Space` gripper,
-`H` home, `Esc` stop, `Shift` for fine steps.
+**Pro mode**: the full engineering layout: 3D, camera, assistant, Teleop (x/y/z,
+roll/pitch/yaw, gripper force, flex sensor bars), Plot (flex forces, pose), Raw messages,
+Publish, Topics. Panels resize by dragging the gaps. Keyboard (Pro only): `W/S` x, `A/D` y,
+`R/F` z, `J/L` roll, `I/K` pitch, `U/O` yaw, `Space` gripper, `H` home.
+
+### Emergency stop
+
+The red **STOP** button (or `Esc`) is a latching emergency stop:
+- the assistant, the blocks demo and any running action stop at once
+- the arm's trajectory controller is swapped for a brake controller (`arm_brake`) that holds
+  every joint where it is, so **nothing** can move the arm: not the web page, the assistant,
+  RViz, the slider window or scripts
+- the gripper keeps its grip (it doesn't drop what it holds)
+- it stays on until you press **Release** and confirm the area is clear
 
 HTTP API (degrees and metres):
 
@@ -117,7 +129,8 @@ curl -X POST localhost:8080/api/joints  -d '{"positions":[0,24,53,102,0,0]}'
 curl -X POST localhost:8080/api/home
 curl -X POST localhost:8080/api/demo    -d '{"action":"start"}'
 curl -X POST localhost:8080/api/reset_blocks
-curl -X POST localhost:8080/api/stop
+curl -X POST localhost:8080/api/stop             # emergency stop (latches)
+curl -X POST localhost:8080/api/estop/release
 ```
 
 ## How grasping works in the simulation

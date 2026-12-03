@@ -1,5 +1,5 @@
 """
-web_control - Arm Studio: control the arm from a web browser.
+web_control - Yoru Arm: control the arm from a web browser.
 
     ros2 run arm_control web_control                    # then open http://localhost:8080
     ros2 run arm_control web_control --ros-args -p port:=9000
@@ -19,7 +19,9 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     POST /api/joints        {"positions":[j1, j2, j3, j4, j5, j6]}
     POST /api/gripper       {"action":"open"} | {"action":"grip","force_n":3} | {"width_mm":30}
     POST /api/home          go to the home pose
-    POST /api/stop          hold the current position (and stop the demo)
+    POST /api/stop          EMERGENCY STOP (latching): stop the AI, demo and arm, switch off the
+                            arm controller so nothing can move it, keep the gripper's grip
+    POST /api/estop/release let the arm move again
     POST /api/reset_blocks  put the blocks back where they started
     POST /api/demo          {"action":"start"} | {"action":"stop"}  (runs pick_place)
     GET  /api/scene         the objects on the table (shapes, colours) for the 3D view
@@ -31,6 +33,12 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     POST /api/chat/stop     stop the AI and the arm
     POST /api/chat/reset    start a new conversation
     POST /api/chat/key      {"key": "sk-ant-..."}  use this API key (kept in memory only)
+
+  One-click actions and history (used by click-to-pick and notifications):
+    POST /api/inspect       {"u": 320, "v": 240, "view": "live"|"look"}  what object is at that camera pixel
+    POST /api/skill         {"action": "pick_at", "x":.., "y":.., "force_n": 3} | {"action": "tray"} |
+                            {"action": "put_back"} | {"action": "look"} | {"action": "home"}
+    GET  /api/activity?after=N   what the arm did (picked, placed, broke, ...), for notifications
 
 roll = pitch = yaw = 0 means the gripper points straight down (see kinematics.py).
 
@@ -59,15 +67,16 @@ from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from sensor_msgs.msg import JointState
-from std_msgs.msg import String
+from std_msgs.msg import Bool, Float64MultiArray, String
 from trajectory_msgs.msg import JointTrajectory
 
 from arm_control.arm_client import TABLE_HEIGHT
+from arm_control.arm_client import Cancelled
 from arm_control.skills import RobotSkills
 
 try:  # the chat needs the `anthropic` package (pip install anthropic)
     from arm_control.agent import MODEL, ArmAgent
-except ImportError as _e:  # keep the rest of Arm Studio working without it
+except ImportError as _e:  # keep the rest of Yoru Arm working without it
     ArmAgent, MODEL, _AGENT_IMPORT_ERROR = None, None, str(_e)
 from arm_control.kinematics import (
     GRIPPER_JOINTS,
@@ -179,6 +188,9 @@ class WebControlNode(Node):
         self._chat_events = []  # (number, event) for the chat panel
         self._chat_lock = threading.Lock()
         self._chat_n = 0
+        self._activity = []  # (number, event) for notifications + history
+        self._activity_n = 0
+        self.estop = False
 
         cb = ReentrantCallbackGroup()
         self._pub = self.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
@@ -188,6 +200,16 @@ class WebControlNode(Node):
         self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/robot_description", self._on_description, latched)
+        self._estop_pub = self.create_publisher(Bool, "/estop", latched)
+        self._brake_pub = self.create_publisher(Float64MultiArray, "/arm_brake/commands", 10)
+        self._brake_q = None  # joint angles the brake holds
+        self._estop_pub.publish(Bool(data=False))
+        from controller_manager_msgs.srv import SwitchController
+
+        self._SwitchReq = SwitchController.Request
+        self.create_timer(0.05, self._hold_brake)
+        self._switch = self.create_client(SwitchController, "/controller_manager/switch_controller",
+                                          callback_group=ReentrantCallbackGroup())
 
         # Gazebo block poses (only when Gazebo + the gazebo_ros_state plugin are running)
         self._get_state = self._set_state = None
@@ -203,6 +225,7 @@ class WebControlNode(Node):
 
         # High-level skills (look / pick / place) and the AI chat that uses them
         self.skills = RobotSkills(self)
+        self.skills.notify = self._on_skill_event
         self.agent = ArmAgent(self.skills, self._chat_emit) if ArmAgent else None
 
     # ---- ROS side ---------------------------------------------------------
@@ -283,6 +306,11 @@ class WebControlNode(Node):
             "gripper": None,
             "objects": [{"name": n, "broken": n in broken, **b} for n, b in sorted(blocks.items())],
             "demo": {"running": self._demo_running(), "log": list(self._demo_log)},
+            "detections": [d.summary() for d in self.skills.detections.values()],
+            "holding": self.skills.held,
+            "can_put_back": bool(self.skills.held and self.skills.last_pick_xy),
+            "busy": bool(self.skills.lock.locked() or (self.agent and self.agent.busy)),
+            "estop": self.estop,
         }
         if q is not None:
             x, y, z, roll, pitch, yaw = tool_pose(q)
@@ -313,6 +341,9 @@ class WebControlNode(Node):
         return 200, {"topics": topics}
 
     def api_pose(self, body):
+        blocked = self._blocked()
+        if blocked:
+            return blocked
         try:
             x, y, z = (float(body[k]) for k in ("x", "y", "z"))
             roll, pitch, yaw = (math.radians(float(body.get(k, 0.0))) for k in ("roll", "pitch", "yaw"))
@@ -333,6 +364,9 @@ class WebControlNode(Node):
         return self._remember(result)
 
     def api_joints(self, body):
+        blocked = self._blocked()
+        if blocked:
+            return blocked
         try:
             q = [math.radians(float(v)) for v in body["positions"]]
             assert len(q) == len(JOINT_NAMES)
@@ -342,11 +376,17 @@ class WebControlNode(Node):
         return self._remember({"ok": True, "message": "ok", "target": [math.degrees(v) for v in q]})
 
     def api_home(self, body):
+        blocked = self._blocked()
+        if blocked:
+            return blocked
         q = self._move(home_joints(), float(body.get("speed", 1.0)))
         return self._remember({"ok": True, "message": "going home", "target": [math.degrees(v) for v in q]})
 
     def api_gripper(self, body):
         """{"action":"open"} | {"action":"close"} | {"action":"grip","force_n":3} | {"width_mm":30}"""
+        blocked = self._blocked()
+        if blocked:
+            return blocked
         action = str(body.get("action", "")).lower()
         try:
             if action in ("close", "grip"):
@@ -361,15 +401,26 @@ class WebControlNode(Node):
         return 200, {"ok": True, "message": f"gripper -> {width_mm:.0f} mm"}
 
     def api_stop(self, _body):
+        """EMERGENCY STOP. Latches until api_estop_release."""
+        first = not self.estop
+        self.estop = True
+        self._estop_pub.publish(Bool(data=True))  # grip_controller freezes the gripper
         self._stop_demo()
         if self.agent:
             self.agent.stop()
+        self.skills.cancel()  # stops a running skill and holds the current pose
         with self._lock:
             q = self._q
-        if q is None:
-            return 409, {"ok": False, "message": "no /joint_states yet"}
-        self._pub.publish(single_point_trajectory(q, 0.2))
-        return self._remember({"ok": True, "message": "holding position", "target": [math.degrees(v) for v in q]})
+        if q is not None:
+            self._pub.publish(single_point_trajectory(q, 0.1))
+            if first:
+                self._brake_q = list(q)
+                self._hold_brake()
+        switched = self._switch_arm_controller(False)  # now nothing else can move the arm either
+        if first:
+            self._log("stopped", "bad", "EMERGENCY STOP: arm locked in place")
+        msg = "emergency stop: arm locked" + ("" if switched else " (controller manager not reachable)")
+        return self._remember({"ok": True, "estop": True, "message": msg, "target": None})
 
     def api_reset_blocks(self, _body):
         if self._set_state is None or not self._set_state.service_is_ready():
@@ -386,12 +437,16 @@ class WebControlNode(Node):
             self._set_state.call_async(req)
         self.skills.mend_objects()
         self.skills.held, self.skills.detections = None, {}
+        self._log("reset", "info", "Table reset: every object back in its place")
         return 200, {"ok": True, "message": f"reset {len(starts)} objects"}
 
     def api_demo(self, body):
         if str(body.get("action", "start")) == "stop":
             self._stop_demo()
             return 200, {"ok": True, "message": "demo stopped"}
+        blocked = self._blocked()
+        if blocked:
+            return blocked
         if self._demo_running():
             return 409, {"ok": False, "message": "demo already running"}
         self._demo_log.clear()
@@ -415,6 +470,148 @@ class WebControlNode(Node):
             os.killpg(self._demo.pid, signal.SIGINT)
 
 
+
+    # ---- emergency stop -------------------------------------------------------
+    def _switch_arm_controller(self, on: bool):
+        """
+        Emergency stop: swap arm_controller (takes trajectories from anyone) for
+        arm_brake (holds the joints still, listens only to us). Release swaps back;
+        arm_controller then starts by holding wherever the arm is.
+        """
+        if not self._switch.service_is_ready():
+            return False
+        req = self._SwitchReq()
+        req.activate_controllers = ["arm_controller"] if on else ["arm_brake"]
+        req.deactivate_controllers = ["arm_brake"] if on else ["arm_controller"]
+        req.strictness = self._SwitchReq.BEST_EFFORT
+        self._switch.call_async(req)
+        return True
+
+    def _hold_brake(self):
+        """Keep telling the brake where to hold (it ignores commands sent before it was active)."""
+        if self.estop and self._brake_q is not None:
+            self._brake_pub.publish(Float64MultiArray(data=list(self._brake_q)))
+
+    def _blocked(self):
+        """Every motion endpoint starts with this: refuse while the emergency stop is on."""
+        if self.estop:
+            return 423, {"ok": False, "estop": True,
+                         "message": "Emergency stop is on. Press Release when it's safe to move again."}
+        return None
+
+    def api_estop_release(self, _body):
+        if not self.estop:
+            return 200, {"ok": True, "message": "not stopped"}
+        self.estop = False
+        self._estop_pub.publish(Bool(data=False))
+        self._switch_arm_controller(True)
+        self._brake_q = None
+        self._log("estop", "ok", "Emergency stop released: the arm can move again")
+        return 200, {"ok": True, "message": "released"}
+
+    # ---- activity log (notifications + history) --------------------------------
+    def object_label(self, x, y, radius=0.05):
+        """Friendly name of the scene object nearest (x, y), e.g. 'egg', or None."""
+        with self._lock:
+            poses = dict(self._blocks)
+        best, dist = None, radius
+        for name, p in poses.items():
+            d = math.hypot(p["x"] - x, p["y"] - y)
+            if d < dist:
+                best, dist = name, d
+        if best is None:
+            return None
+        info = next((o for o in self.scene if o["name"] == best), {})
+        return info.get("label", best.replace("_", " "))
+
+    def _log(self, kind, level, text, **data):
+        with self._chat_lock:
+            self._activity_n += 1
+            self._activity.append((self._activity_n, {"kind": kind, "level": level, "text": text,
+                                                       "time": time.time(), **data}))
+            del self._activity[:-300]
+
+    def _on_skill_event(self, kind, data):
+        """Turn a skill report into a friendly sentence for notifications."""
+        label = self.object_label(data["x"], data["y"]) if "x" in data else None
+        thing = f"the {label}" if label else "the object"
+        if kind == "picked":
+            width = f", {data['width_mm']:.0f} mm wide" if data.get("width_mm") else ""
+            self._log(kind, "ok", f"Picked up {thing} with {data['force_n']:g} N{width}")
+        elif kind == "pick_failed":
+            self._log(kind, "warn", f"Couldn't pick up {thing}: {data.get('reason', '')}")
+        elif kind == "placed":
+            self._log(kind, "ok", "Put it in the tray" if data.get("tray") else "Put it down on the table")
+        elif kind == "broken":
+            info = next((o for o in self.scene if o["name"] == data["name"]), {})
+            self._log(kind, "bad", f"The {info.get('label', data['name'])} broke: squeezed too hard")
+        elif kind == "looked":
+            self._log(kind, "info", f"Looked at the table: {data['count']} object(s)")
+
+    def api_activity(self, query):
+        try:
+            after = int(query.get("after", ["0"])[0])
+        except ValueError:
+            after = 0
+        with self._chat_lock:
+            return 200, {"events": [{"n": n, **e} for n, e in self._activity if n > after], "last": self._activity_n}
+
+    def api_inspect(self, body):
+        """What is at pixel (u, v) of the camera image? view='look' uses the last look, 'live' a fresh frame."""
+        from arm_control.kinematics import camera_pose
+        from arm_control.perception import detect_objects
+
+        try:
+            u, v = float(body["u"]), float(body["v"])
+        except (KeyError, TypeError, ValueError):
+            return 400, {"ok": False, "message": "need u, v (pixels)"}
+        sk = self.skills
+        if body.get("view") == "look" and sk.detections:
+            dets = list(sk.detections.values())
+        else:
+            if sk._rgb is None or sk._depth is None or sk._info is None or not sk.arm.q:
+                return 503, {"ok": False, "message": "no camera image yet"}
+            dets = detect_objects(sk._rgb.copy(), sk._depth.copy(), sk._info, camera_pose(list(sk.arm.q)))
+
+        def gap(d):  # 0 inside the box, else distance to it in pixels
+            x, y, w, h = d.bbox
+            return math.hypot(max(x - u, 0, u - x - w), max(y - v, 0, v - y - h))
+
+        hit = min(dets, key=gap, default=None)
+        if hit is None or gap(hit) > 25:
+            return 200, {"ok": False, "message": "no object there"}
+        name = self.object_label(hit.x, hit.y)
+        info = next((o for o in self.scene if o.get("label") == name), {})
+        return 200, {"ok": True, "label": name, "fragile": info.get("fragile"), **hit.summary()}
+
+    def api_skill(self, body):
+        """One-click actions that don't need the AI. Runs until the arm is done."""
+        blocked = self._blocked()
+        if blocked:
+            return blocked
+        if self.agent and self.agent.busy:
+            return 409, {"ok": False, "message": "the assistant is working; press Stop first"}
+        action = body.get("action")
+        sk = self.skills
+        try:
+            if action == "pick_at":
+                res = sk.pick_at(float(body["x"]), float(body["y"]), float(body.get("force_n", 5.0)))
+            elif action == "tray":
+                res = sk.place_in_tray()
+            elif action == "put_back":
+                res = sk.put_back()
+            elif action == "look":
+                res = sk.look()
+                res.pop("image_b64", None)
+            elif action == "home":
+                res = sk.home()
+            else:
+                return 400, {"ok": False, "message": f"unknown action {action!r}"}
+        except (KeyError, TypeError, ValueError):
+            return 400, {"ok": False, "message": "missing or bad numbers"}
+        except Cancelled:
+            return 200, {"ok": False, "message": "stopped"}
+        return 200, {"ok": bool(res.get("ok")), "message": res.get("error") or "done", **{k: v for k, v in res.items() if k != "objects"}}
 
     # ---- scene, camera and chat endpoints ------------------------------------
     def api_scene(self):
@@ -463,6 +660,9 @@ class WebControlNode(Node):
         text = str(body.get("text", "")).strip()
         if not text:
             return 400, {"ok": False, "message": "empty message"}
+        blocked = self._blocked()
+        if blocked:
+            return blocked
         if self.agent.busy:
             return 409, {"ok": False, "message": "still working on the last request (press Stop to interrupt)"}
         self._chat_emit({"type": "user", "text": text})
@@ -508,6 +708,8 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/reset_blocks": node.api_reset_blocks, "/api/demo": node.api_demo,
         "/api/chat": node.api_chat_post, "/api/chat/stop": node.api_chat_stop,
         "/api/chat/reset": node.api_chat_reset, "/api/chat/key": node.api_chat_key,
+        "/api/inspect": node.api_inspect, "/api/skill": node.api_skill,
+        "/api/estop/release": node.api_estop_release,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -541,6 +743,8 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
                 return self._json(*routes_get[path]())
             if path == "/api/chat":
                 return self._json(*node.api_chat_get(parse_qs(url.query)))
+            if path == "/api/activity":
+                return self._json(*node.api_activity(parse_qs(url.query)))
             if path in images:
                 data = images[path]()
                 if data is None:
@@ -574,7 +778,7 @@ def main():
     server = ThreadingHTTPServer((host, port), make_handler(node, web_root, mesh_root))
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    node.get_logger().info(f"Arm Studio on http://localhost:{port}")
+    node.get_logger().info(f"Yoru Arm on http://localhost:{port}")
     executor = MultiThreadedExecutor(num_threads=3)
     executor.add_node(node)
     try:

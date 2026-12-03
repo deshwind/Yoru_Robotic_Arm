@@ -9,7 +9,7 @@ Every shape is built from code (revolved profiles + boxes), so there is no CAD
 file to keep in sync. Two outputs per link, from the same triangles:
 
   meshes/<link>.dae        Collada with colours  -> Gazebo and RViz
-  meshes/web/<link>.json   positions/normals      -> the Arm Studio web 3D view
+  meshes/web/<link>.json   positions/normals      -> the Yoru Arm web 3D view
 
 Each mesh is authored in its LINK's frame (origin on the joint axis, +Z along
 the arm at the all-zero pose), so the URDF uses them with no extra offset.
