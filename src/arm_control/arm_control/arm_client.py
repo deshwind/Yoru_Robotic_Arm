@@ -66,6 +66,7 @@ class ArmClient:
     def __init__(self, node: Node, max_speed: float = 1.0, spin: bool = True):
         self.node = node
         self.max_speed = max_speed  # rad/s for the fastest joint
+        self.linear_speed = 0.08  # m/s for straight-line moves
         self.spin = spin
         self.q: Optional[list] = None
         self.finger: Optional[float] = None
@@ -157,7 +158,7 @@ class ArmClient:
         r1 = np.array([roll, pitch, yaw])
         dr = (r1 - r0 + math.pi) % (2 * math.pi) - math.pi  # shortest way round
         steps = max(2, int(np.linalg.norm(p1 - p0) / 0.01))
-        seconds = seconds or max(0.6, np.linalg.norm(p1 - p0) / 0.08)  # ~8 cm/s
+        seconds = seconds or max(0.6, np.linalg.norm(p1 - p0) / self.linear_speed)
         traj = JointTrajectory()
         traj.joint_names = list(JOINT_NAMES)
         q, res = self.q, None

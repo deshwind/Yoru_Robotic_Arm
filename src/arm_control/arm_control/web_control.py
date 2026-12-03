@@ -26,6 +26,7 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     POST /api/demo          {"action":"start"} | {"action":"stop"}  (runs pick_place)
     GET  /api/scene         the objects on the table (shapes, colours) for the 3D view
     GET  /api/camera.jpg    live wrist camera picture; /api/camera/annotated.jpg = last look_at_table
+    GET  /api/camera/stream live camera as an MJPEG stream (each new frame is pushed as soon as it arrives)
 
   AI chat (see agent.py; needs an Anthropic API key):
     POST /api/chat          {"text": "put the egg in the tray"}   starts one chat turn
@@ -47,7 +48,11 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     POST /api/task          {"name": "Egg to tray", "steps": [{"do": "pick", "target": "egg", "grip": "touch"},
                                                               {"do": "tray"}]}
          steps: look | pick {target: "egg" / "red block" / "any", grip: "touch" or newtons} | tray |
-                put_back | place {x, y} | open | home | wait {seconds} | tidy
+                put_back | place {x, y} | open | grip {force_n} | move {x, y, z, roll, pitch, yaw} |
+                home | wait {seconds} | tidy | sort (by colour into the zones at the front)
+    POST /api/project       {"u":.., "v":.., "view": "live"|"look"}  table point under a camera pixel
+    POST /api/record        {"action": "start"} | {"action": "stop"} -> the steps you did (teach by showing)
+    POST /api/settings      {"careful": true}  slow & careful moves
     POST /api/task/stop     stop the running task (the arm holds still; not an emergency stop)
 
 roll = pitch = yaw = 0 means the gripper points straight down (see kinematics.py).
@@ -203,6 +208,11 @@ class WebControlNode(Node):
         self.estop = False
         self._task = {"running": False, "name": None, "step": 0, "total": 0, "now": "", "log": []}
         self._task_cancel = False
+        self._recording = None  # list of steps while "teach by showing" is recording
+        self._rec_pose = None  # last pose command not yet recorded (recorded once the arm settles)
+        self._rec_pose_t = 0.0
+        self._zone_used = {}  # sorting slot -> object
+        self.create_timer(0.2, self._record_tick)
 
         cb = ReentrantCallbackGroup()
         self._pub = self.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
@@ -321,6 +331,9 @@ class WebControlNode(Node):
             "detections": [{**d.summary(), "label": self.object_label(d.x, d.y)}
                            for d in self.skills.detections.values()],
             "tray_free": self.skills.tray_free(),
+            "zones": [{"color": c, "x": x, "y": y, "used": (x, y) in self._zone_used} for c, x, y in self.sort_slots()],
+            "recording": None if self._recording is None else len(self._recording),
+            "careful": self.skills.careful,
             "task": dict(self._task, log=list(self._task["log"][-8:])),
             "holding": self.skills.held,
             "can_put_back": bool(self.skills.held and self.skills.last_pick_xy),
@@ -376,6 +389,10 @@ class WebControlNode(Node):
         }
         if res.success:
             self._move(res.joints, float(body.get("speed", 1.0)))
+            if self._recording is not None:  # record where the arm ends up, once it settles
+                self._rec_pose = {"do": "move", "x": round(x, 3), "y": round(y, 3), "z": round(z, 3),
+                                  **{k: round(float(body.get(k, 0.0)), 1) for k in ("roll", "pitch", "yaw")}}
+                self._rec_pose_t = time.monotonic()
         return self._remember(result)
 
     def api_joints(self, body):
@@ -407,12 +424,14 @@ class WebControlNode(Node):
             if action in ("close", "grip"):
                 force = min(max(float(body.get("force_n", 10.0)), 0.5), 20.0)
                 self._grip_pub.publish(gripper_grip_cmd(force))
+                self._record([{"do": "grip", "force_n": force}])
                 return 200, {"ok": True, "message": f"gripping with {force:.1f} N"}
             width_mm = 2000 * GRIPPER_OPEN if action == "open" else float(body["width_mm"])
         except (KeyError, TypeError, ValueError):
             return 400, {"ok": False, "message": 'need {"action":"open"|"close"|"grip", "force_n": N} or {"width_mm": number}'}
         width_mm = min(max(width_mm, 0.0), 2000 * GRIPPER_OPEN)
         self._grip_pub.publish(gripper_open_cmd(width_mm))
+        self._record([{"do": "open"}])
         return 200, {"ok": True, "message": f"gripper -> {width_mm:.0f} mm"}
 
     def api_stop(self, _body):
@@ -453,6 +472,7 @@ class WebControlNode(Node):
             self._set_state.call_async(req)
         self.skills.mend_objects()
         self.skills.held, self.skills.detections = None, {}
+        self._zone_used = {}
         self._log("reset", "info", "Table reset: every object back in its place")
         return 200, {"ok": True, "message": f"reset {len(starts)} objects"}
 
@@ -526,7 +546,10 @@ class WebControlNode(Node):
         return 200, {"ok": True, "message": "released"}
 
     # ---- tasks: routines, voice commands, tidy up ------------------------------
-    STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "home", "wait", "tidy"}
+    STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "grip", "move", "home", "wait", "tidy", "sort"}
+    # Sorting zones at the front of the table: colour -> y, two slots each (x)
+    SORT_ZONES = {"red": -0.25, "green": -0.12, "blue": 0.01, "other": 0.14}
+    SORT_SLOTS_X = (0.20, 0.13)
 
     def api_task(self, body):
         blocked = self._blocked()
@@ -538,6 +561,7 @@ class WebControlNode(Node):
         if self._task["running"] or (self.agent and self.agent.busy) or self.skills.lock.locked():
             return 409, {"ok": False, "message": "the arm is busy; stop the current job first"}
         name = str(body.get("name") or "Routine")[:60]
+        self._record(steps)
         self._task = {"running": True, "name": name, "step": 0, "total": len(steps), "now": "starting", "log": []}
         self._task_cancel = False
         threading.Thread(target=self._run_task, args=(name, steps), daemon=True).start()
@@ -621,6 +645,18 @@ class WebControlNode(Node):
                 elif kind == "open":
                     self._task_note("Opening the hand")
                     sk.open_gripper(80)
+                elif kind == "grip":
+                    f = float(st.get("force_n", 3.0))
+                    self._task_note(f"Gripping with {f:g} N")
+                    sk.grip(f)
+                elif kind == "move":
+                    self._task_note(f"Moving to {st['x'] * 100:.0f}, {st['y'] * 100:.0f}, {st['z'] * 100:.0f} cm")
+                    r = sk.move_to(float(st["x"]), float(st["y"]), float(st["z"]),
+                                   float(st.get("roll", 0)), float(st.get("pitch", 0)), float(st.get("yaw", 0)))
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("message", "can't move there"))
+                elif kind == "sort":
+                    self._sort()
                 elif kind == "home":
                     self._task_note("Going home")
                     sk.home()
@@ -669,6 +705,98 @@ class WebControlNode(Node):
         if self._task_cancel or self.estop:
             raise Cancelled()
         self._task_note(f"Tidied {moved} thing(s)")
+
+    @staticmethod
+    def colour_group(color: str) -> str:
+        return {"red": "red", "orange": "red", "pink": "red", "green": "green", "cyan": "green",
+                "blue": "blue", "purple": "blue"}.get(color, "other")
+
+    def sort_slots(self):
+        return [(c, x, y) for c, y in self.SORT_ZONES.items() for x in self.SORT_SLOTS_X]
+
+    def _sort(self):
+        """Sort everything on the table into the colour zones at the front (two places per colour)."""
+        moved, skipped = 0, set()
+        while not (self._task_cancel or self.estop):
+            seen = self.skills.look()
+            if not seen.get("ok"):
+                raise RuntimeError(seen.get("error", "can't see the table"))
+            todo = []
+            for d in self.skills.detections.values():
+                label = (self.object_label(d.x, d.y) or f"{d.color} object").lower()
+                in_zone = any(math.hypot(d.x - x, d.y - y) < 0.045 for _, x, y in self.sort_slots())
+                if in_zone or label in self._broken_labels() or label in skipped:
+                    continue
+                todo.append((d, label))
+            if not todo:
+                break
+            d, label = todo[0]
+            group = self.colour_group(d.color)
+            free = [(x, y) for c, x, y in self.sort_slots() if c == group and (x, y) not in self._zone_used]
+            if not free:
+                self._task_note(f"The {group} area is full; leaving the {label}")
+                skipped.add(label)
+                continue
+            self._do_pick(d, label, "touch")
+            x, y = free[0]
+            self._task_note(f"Putting the {label} in the {group} area")
+            r = self.skills.place_on_table(x, y)
+            if not r.get("ok"):
+                raise RuntimeError(r.get("error"))
+            self._zone_used[(x, y)] = label
+            moved += 1
+        if self._task_cancel or self.estop:
+            raise Cancelled()
+        self._task_note(f"Sorted {moved} thing(s) by colour")
+
+    # ---- teach by showing ------------------------------------------------------
+    def _record(self, steps):
+        if self._recording is None:
+            return
+        self._flush_pose()
+        self._recording.extend(dict(st) for st in steps)
+
+    def _flush_pose(self):
+        if self._rec_pose is not None and self._recording is not None:
+            self._recording.append(self._rec_pose)
+        self._rec_pose = None
+
+    def _record_tick(self):
+        # a teleop / controller move becomes a step once the commands stop for 0.7 s
+        if self._rec_pose is not None and time.monotonic() - self._rec_pose_t > 0.7:
+            self._flush_pose()
+
+    def api_record(self, body):
+        if body.get("action") == "start":
+            self._recording, self._rec_pose = [], None
+            return 200, {"ok": True, "message": "recording: do things and they become steps"}
+        if self._recording is None:
+            return 200, {"ok": False, "message": "not recording", "steps": []}
+        self._flush_pose()
+        steps, self._recording = self._recording, None
+        return 200, {"ok": True, "message": f"recorded {len(steps)} step(s)", "steps": steps}
+
+    def api_settings(self, body):
+        if "careful" in body:
+            self.skills.set_speed(bool(body["careful"]))
+        return 200, {"ok": True, "careful": self.skills.careful}
+
+    def api_project(self, body):
+        """Table point (base_link) under camera pixel (u, v)."""
+        from arm_control.kinematics import camera_pose
+        from arm_control.perception import pixel_to_table
+
+        sk = self.skills
+        q = sk.last_look_q if body.get("view") == "look" and sk.last_look_q else (list(sk.arm.q) if sk.arm.q else None)
+        if q is None or sk._info is None:
+            return 503, {"ok": False, "message": "no camera yet"}
+        try:
+            p = pixel_to_table(float(body["u"]), float(body["v"]), sk._info, camera_pose(q))
+        except (KeyError, TypeError, ValueError):
+            return 400, {"ok": False, "message": "need u, v"}
+        if p is None:
+            return 200, {"ok": False, "message": "that's not on the table"}
+        return 200, {"ok": True, "x": p[0], "y": p[1]}
 
     def object_jpeg(self, oid: int):
         """Crop of one object from the last look's picture."""
@@ -769,10 +897,15 @@ class WebControlNode(Node):
         sk = self.skills
         try:
             if action == "pick_at":
-                res = sk.pick_at(float(body["x"]), float(body["y"]), float(body.get("force_n", 5.0)))
+                force = body.get("force_n")
+                label = self.object_label(float(body["x"]), float(body["y"]))
+                self._record([{"do": "pick", "target": label or "any", "grip": "touch" if force is None else float(force)}])
+                res = sk.pick_at(float(body["x"]), float(body["y"]), None if force is None else float(force))
             elif action == "tray":
+                self._record([{"do": "tray"}])
                 res = sk.place_in_tray()
             elif action == "put_back":
+                self._record([{"do": "put_back"}])
                 res = sk.put_back()
             elif action == "look":
                 res = sk.look()
@@ -791,6 +924,21 @@ class WebControlNode(Node):
     def api_scene(self):
         return 200, self.scene
 
+
+    def camera_frame_jpeg(self, after: int, timeout: float = 2.0):
+        """Wait for a camera frame newer than `after`; returns (frame_no, jpeg) with one encode per frame."""
+        sk = self.skills
+        with sk.frame_cond:
+            sk.frame_cond.wait_for(lambda: sk.frame_no > after, timeout=timeout)
+            n = sk.frame_no
+        cached = getattr(self, "_jpeg_cache", (None, None))
+        if cached[0] != n:
+            rgb = sk.latest_image()
+            if rgb is None:
+                return n, None
+            cached = (n, _jpeg(rgb, quality=75))
+            self._jpeg_cache = cached
+        return cached
 
     def camera_jpeg(self):
         rgb = self.skills.latest_image()
@@ -900,6 +1048,7 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/inspect": node.api_inspect, "/api/skill": node.api_skill,
         "/api/estop/release": node.api_estop_release,
         "/api/task": node.api_task, "/api/task/stop": node.api_task_stop,
+        "/api/record": node.api_record, "/api/settings": node.api_settings, "/api/project": node.api_project,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -943,6 +1092,8 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
                 if data is None:
                     return self._json(404, {"message": "no such object in the last look"})
                 return self._send(200, data, "image/jpeg")
+            if path == "/api/camera/stream":
+                return self._mjpeg()
             if path in images:
                 data = images[path]()
                 if data is None:
@@ -951,6 +1102,24 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
             if path.startswith("/meshes/"):
                 return self._file(mesh_root, path[len("/meshes/"):], cache=True)
             return self._file(web_root, "index.html" if path in ("", "/") else path.lstrip("/"))
+
+        def _mjpeg(self):
+            """Push camera frames to the browser as they arrive (multipart/x-mixed-replace)."""
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            n = 0
+            try:
+                while True:
+                    n, data = node.camera_frame_jpeg(n)
+                    if data is None:
+                        continue
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: "
+                                     + str(len(data)).encode() + b"\r\n\r\n" + data + b"\r\n")
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass  # the page closed or switched away
 
         def do_POST(self):
             path = urlparse(self.path).path

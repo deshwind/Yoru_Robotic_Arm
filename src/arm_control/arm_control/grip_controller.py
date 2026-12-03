@@ -27,7 +27,9 @@ State, on /gripper/state (std_msgs/String, JSON, 20 Hz):
 """
 
 import json
+import os
 import signal
+import time
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -70,9 +72,32 @@ class GripController(Node):
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/gripper/grasped", self._on_grasped, latched)
         self.create_subscription(Bool, "/estop", self._on_estop, latched)
+        # Only one grip controller may drive the fingers. Each announces itself on
+        # a latched topic; a newer one that sees an older one still running quits.
+        self.started = time.time()
+        self.me = f"{os.getpid()}@{self.started:.3f}"
+        self.duplicate = False
+        self._owner_pub = self.create_publisher(String, "/gripper/controller_owner", latched)
+        self.create_subscription(String, "/gripper/controller_owner", self._on_owner, latched)
+        self._owner_pub.publish(String(data=self.me))
         self.create_timer(1.0 / RATE_HZ, self._control)
         self.create_timer(0.05, self._publish_state)
         self.get_logger().info("grip controller ready (commands on /gripper/command)")
+
+    def _on_owner(self, msg: String):
+        if msg.data == self.me:
+            return
+        try:
+            other_started = float(msg.data.split("@")[1])
+        except (IndexError, ValueError):
+            return
+        if other_started < self.started and not self.duplicate:
+            self.duplicate = True
+            self.get_logger().error(
+                f"another grip_controller ({msg.data.split('@')[0]}) is already driving the fingers; "
+                "this one is stopping so the two don't fight")
+        elif other_started > self.started:
+            self._owner_pub.publish(String(data=self.me))  # tell the newcomer we're here
 
     # ------------------------------------------------------------- inputs
     def _on_js(self, msg: JointState):
@@ -126,7 +151,7 @@ class GripController(Node):
         return self.force[f] > self.get_parameter("contact_threshold").value
 
     def _control(self):
-        if not rclpy.ok():  # shutting down
+        if not rclpy.ok() or self.duplicate:  # shutting down, or another controller is in charge
             return
         kp = self.get_parameter("kp").value
         kd = self.get_parameter("kd").value
@@ -155,6 +180,8 @@ class GripController(Node):
 
     # ------------------------------------------------------------- state
     def _publish_state(self):
+        if self.duplicate:
+            return
         contact = self._contact(0) and self._contact(1)
         state = {
             "mode": self.mode,
@@ -175,7 +202,8 @@ def main():
     rclpy.init()
     node = GripController()
     try:
-        rclpy.spin(node)
+        while rclpy.ok() and not node.duplicate:
+            rclpy.spin_once(node, timeout_sec=0.1)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     except Exception:  # a timer firing while ROS shuts down; only a real error if ROS is still up

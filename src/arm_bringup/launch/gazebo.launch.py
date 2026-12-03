@@ -5,6 +5,8 @@ STEP 2/3 - full physics simulation in Gazebo, controlled through ros2_control.
     ros2 launch arm_bringup gazebo.launch.py sliders:=true   # + joint slider window
     ros2 launch arm_bringup gazebo.launch.py gui:=false      # no Gazebo window (faster)
     ros2 launch arm_bringup gazebo.launch.py web:=false      # skip the web UI (http://localhost:8080)
+    ros2 launch arm_bringup gazebo.launch.py light:=true     # no Gazebo window, no RViz: faster
+                                                             # (use Yoru Arm's 3D view instead)
 
 What happens, in order:
   1. robot_state_publisher publishes the URDF on /robot_description
@@ -28,7 +30,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, Regi
 from launch.conditions import IfCondition
 from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 import xacro
 
@@ -70,6 +72,10 @@ def generate_launch_description():
     sliders = LaunchConfiguration("sliders")
     ik = LaunchConfiguration("ik")
     web = LaunchConfiguration("web")
+    light = LaunchConfiguration("light")
+    # light:=true switches off both windows; they draw the scene again, which costs a lot of CPU
+    show_gazebo = PythonExpression(["'true' if '", gui, "' == 'true' and '", light, "' != 'true' else 'false'"])
+    show_rviz = PythonExpression(["'", rviz, "' == 'true' and '", light, "' != 'true'"])
 
     robot_description = robot_description_xml(xacro_file, controllers)
     sim_time = {"use_sim_time": True}
@@ -83,7 +89,7 @@ def generate_launch_description():
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(gazebo_share, "launch", "gazebo.launch.py")),
-        launch_arguments={"gui": gui, "verbose": "false",
+        launch_arguments={"gui": show_gazebo, "verbose": "false",
                           "world": os.path.join(bringup_share, "worlds", "table.world")}.items(),
     )
 
@@ -124,7 +130,7 @@ def generate_launch_description():
     )
     rviz_node = Node(
         package="rviz2", executable="rviz2", arguments=["-d", rviz_config],
-        parameters=[sim_time], output="log", condition=IfCondition(rviz),
+        parameters=[sim_time], output="log", condition=IfCondition(show_rviz),
     )
 
     return LaunchDescription([
@@ -133,6 +139,8 @@ def generate_launch_description():
         DeclareLaunchArgument("sliders", default_value="false", description="Start the joint slider window"),
         DeclareLaunchArgument("ik", default_value="true", description="Start the IK node"),
         DeclareLaunchArgument("web", default_value="true", description="Start the web UI on http://localhost:8080"),
+        DeclareLaunchArgument("light", default_value="false",
+                              description="No Gazebo window and no RViz (faster camera; use the web 3D view)"),
         robot_state_publisher,
         gazebo,
         spawn,

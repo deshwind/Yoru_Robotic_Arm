@@ -148,7 +148,12 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam
             length, width = max(rw, rh) / 1000, min(rw, rh) / 1000
         colour = rgb[sel].reshape(-1, 3).astype(float)
         bright = colour[colour.sum(axis=1) > 60]  # skip dark edge pixels
-        avg = tuple(int(c) for c in (bright if len(bright) else colour).mean(axis=0))
+        # If a good part of the object is strongly coloured (e.g. a can's red sides
+        # under a silver lid), name it by that colour rather than the washed-out average.
+        mx, mn = colour.max(axis=1), colour.min(axis=1)
+        vivid = colour[(mx > 50) & ((mx - mn) / np.maximum(mx, 1) > 0.35)]
+        pool = vivid if len(vivid) > 0.12 * len(colour) else (bright if len(bright) else colour)
+        avg = tuple(int(c) for c in pool.mean(axis=0))
         found.append(Detection(
             id=0, x=float(centre[0]), y=float(centre[1]), height=top, length=max(length, width),
             width=min(length, width), yaw=yaw if length >= width else yaw + math.pi / 2,
@@ -208,3 +213,15 @@ def grasp_plan(d: Detection) -> Tuple[float, float, float, float]:
     #  - the gripper body (3.5 cm above tool0) must stay above the object's top
     z = max(0.026, d.height - 0.028)
     return d.x, d.y, z, yaw
+
+
+def pixel_to_table(u: float, v: float, K: Sequence[float], T_cam: np.ndarray) -> Optional[Tuple[float, float]]:
+    """Where on the table top (z = 0, base_link) does camera pixel (u, v) look? None if it looks above the horizon."""
+    fx, fy, cx, cy = K[0], K[4], K[2], K[5]
+    ray = T_cam[:3, :3] @ np.array([(u - cx) / fx, (v - cy) / fy, 1.0])
+    origin = T_cam[:3, 3]
+    if ray[2] >= -1e-6:
+        return None
+    t = -origin[2] / ray[2]
+    p = origin + t * ray
+    return float(p[0]), float(p[1])

@@ -50,6 +50,7 @@ class RobotSkills:
         self.last_look_time = 0.0
         self.last_image_b64: Optional[str] = None  # annotated JPEG of the last look
         self.held: Optional[dict] = None  # what the gripper is holding (from pick)
+        self.careful = False
         self.broken: List[str] = []  # objects reported broken by the simulator
         self.tray_used = [None] * len(TRAY_SPOTS)  # what sits in each tray spot
         self.last_pick_xy: Optional[tuple] = None  # where the held object came from ("put it back")
@@ -57,8 +58,11 @@ class RobotSkills:
         self.notify = lambda kind, data: None
         self.grip_memory: Dict[str, dict] = {}  # label -> how it was gripped last time
         self.last_look_rgb: Optional[np.ndarray] = None  # raw picture of the last look (for object cards)
+        self.last_look_q: Optional[list] = None  # arm joints when that picture was taken
         self._rgb = self._depth = self._info = None
         self._rgb_time = 0.0
+        self.frame_no = 0  # counts camera frames, for the live stream
+        self.frame_cond = threading.Condition()
         node.create_subscription(Image, f"{CAMERA}/image_raw", self._on_rgb, qos_profile_sensor_data)
         node.create_subscription(Image, f"{CAMERA}/depth/image_raw", self._on_depth, qos_profile_sensor_data)
         node.create_subscription(CameraInfo, f"{CAMERA}/camera_info", self._on_info, qos_profile_sensor_data)
@@ -69,6 +73,9 @@ class RobotSkills:
     def _on_rgb(self, msg: Image):
         self._rgb = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, 3)
         self._rgb_time = time.monotonic()
+        with self.frame_cond:  # wake up anyone streaming the camera
+            self.frame_no += 1
+            self.frame_cond.notify_all()
 
     def _on_depth(self, msg: Image):
         self._depth = np.frombuffer(msg.data, np.float32).reshape(msg.height, msg.width)
@@ -80,6 +87,43 @@ class RobotSkills:
         if msg.data not in self.broken:
             self.broken.append(msg.data)
             self.notify("broken", {"name": msg.data})
+
+    # ------------------------------------------------------------- moving safely
+    def set_speed(self, careful: bool):
+        """'Slow & careful' halves joint and straight-line speeds."""
+        self.careful = careful
+        self.arm.max_speed = 0.5 if careful else 1.0
+        self.arm.linear_speed = 0.04 if careful else 0.08
+
+    def safe_height(self) -> float:
+        """
+        Height (tool0) to travel at so neither the gripper nor what it holds can
+        hit anything: above the tallest object seen, plus the length of a held
+        object hanging below the fingers, plus a margin.
+        """
+        tallest = max([d.height for d in self.detections.values()] + [0.12])
+        hanging = self.held["grasp_z"] if self.held else 0.0
+        return min(max(0.16, tallest + hanging + 0.05), 0.30)
+
+    def _travel(self, x, y, z_end, yaw=0.0) -> "object":
+        """
+        Go somewhere without sweeping through things: straight up to a safe
+        height, straight across at that height, then (if z_end is lower)
+        straight down. Falls back to a joint move if a straight line can't be followed.
+        """
+        safe = self.safe_height()
+        cx, cy, cz = self.arm.tool_pose()[:3] if self.arm.q else (x, y, safe)
+        if cz < safe - 0.01:
+            r = self.arm.move_pose(cx, cy, safe, yaw=self.arm.tool_pose()[5], straight=True)
+            if not r.success:
+                self.arm.move_pose(cx, cy, safe)
+        if math.hypot(x - cx, y - cy) > 0.005:
+            r = self.arm.move_pose(x, y, safe, yaw=yaw, straight=True)
+            if not r.success:
+                r = self.arm.move_pose(x, y, safe, yaw=yaw)
+                if not r.success:
+                    return r
+        return self.arm.move_pose(x, y, z_end, yaw=yaw, straight=True)
 
     def latest_image(self) -> Optional[np.ndarray]:
         return self._rgb
@@ -116,7 +160,7 @@ class RobotSkills:
         """Move to the scan pose, take a fresh picture and detect objects."""
         with self.lock:
             self.arm.reset_cancel()
-            res = self.arm.move_pose(*SCAN_POSE)
+            res = self._travel(SCAN_POSE[0], SCAN_POSE[1], SCAN_POSE[2])
             if not res.success:
                 return {"ok": False, "error": f"can't reach the scan pose: {res.message}"}
             self.arm.sleep(0.4)  # let the arm settle
@@ -128,6 +172,7 @@ class RobotSkills:
             rgb, depth, K, q = self._rgb.copy(), self._depth.copy(), self._info, list(self.arm.q)
             dets = detect_objects(rgb, depth, K, camera_pose(q))
             self.last_look_rgb = rgb
+            self.last_look_q = q
             self.detections = {d.id: d for d in dets}
             self.last_look_time = time.monotonic()
             self.last_image_b64 = image_to_base64(annotate(rgb, dets))
@@ -172,12 +217,12 @@ class RobotSkills:
             broken_before = set(self.broken)
 
             self.arm.gripper_open(80)
-            for step in (lambda: self.arm.move_pose(x, y, travel, yaw=yaw),
-                         lambda: self.arm.move_pose(x, y, z, yaw=yaw, straight=True)):
-                res = step()
-                if not res.success:
-                    self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
-                    return {"ok": False, "error": f"can't reach object #{d.id}: {res.message}"}
+            res = self._travel(x, y, travel, yaw)  # safely to above the object
+            if res.success:
+                res = self.arm.move_pose(x, y, z, yaw=yaw, straight=True)  # straight down onto it
+            if not res.success:
+                self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
+                return {"ok": False, "error": f"can't reach object #{d.id}: {res.message}"}
             g = self.arm.grip(1.0 if auto else force_n)
             if not g.get("holding"):
                 self.arm.gripper_open(80)
@@ -248,10 +293,9 @@ class RobotSkills:
             return {"ok": False, "error": "not holding anything"}
         travel = max(held["height"] + surface_z + 0.10, 0.16)
         release_z = surface_z + held["grasp_z"] + 0.012
-        for z, straight in ((travel, False), (release_z, True)):
-            res = self.arm.move_pose(x, y, z, straight=straight)
-            if not res.success:
-                return {"ok": False, "error": f"can't reach ({x:.2f}, {y:.2f}): {res.message}"}
+        res = self._travel(x, y, release_z)
+        if not res.success:
+            return {"ok": False, "error": f"can't reach ({x:.2f}, {y:.2f}): {res.message}"}
         width = (self.arm.grip_state.get("width_mm") or 60.0) + 16.0  # don't knock its neighbours
         self.arm.gripper_open(min(80.0, max(30.0, width)))
         self.arm.sleep(0.4)

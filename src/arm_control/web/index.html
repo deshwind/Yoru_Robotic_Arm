@@ -573,9 +573,18 @@ document.querySelectorAll("[data-cam]").forEach((b) => (b.onclick = () => {
 }));
 let camOk = false;
 function refreshCam(force) {
+  if (camMode === "live") { // a live MJPEG stream: the server pushes each frame as it arrives
+    if (force || !$("camimg").src.includes("/api/camera/stream")) {
+      $("camimg").onload = () => { $("camnone").hidden = true; $("camimg").hidden = false; camOk = true; };
+      $("camimg").onerror = () => { $("camnone").textContent = "waiting for the camera..."; $("camnone").hidden = false; $("camimg").hidden = true; camOk = false; setTimeout(() => refreshCam(true), 2000); };
+      $("camimg").src = "/api/camera/stream?t=" + Date.now();
+      $("camnone").hidden = true; $("camimg").hidden = false; camOk = true;
+    }
+    return;
+  }
   if (camBusy && !force) return;
   camBusy = true;
-  const url = (camMode === "live" ? "/api/camera.jpg" : "/api/camera/annotated.jpg") + "?t=" + Date.now();
+  const url = "/api/camera/annotated.jpg?t=" + Date.now();
   const img = new Image();
   img.onload = () => { $("camimg").src = img.src; $("camnone").hidden = true; $("camimg").hidden = false; camBusy = false; camOk = true; };
   img.onerror = () => {
@@ -585,7 +594,7 @@ function refreshCam(force) {
   };
   img.src = url;
 }
-setInterval(() => camMode === "live" && refreshCam(), 400);
+setInterval(() => camMode === "live" && refreshCam(), 3000); // re-attach the stream if it dropped
 refreshCam(true);
 $("camimg").addEventListener("click", async (e) => {
   const img = $("camimg"), r = img.getBoundingClientRect();
