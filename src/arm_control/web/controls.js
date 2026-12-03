@@ -27,7 +27,6 @@
     if (!r.ok) { toast("warn", r.message || "couldn't start"); return false; }
     return true;
   }
-  api.post = api.post || ((url, body) => fetch(url, { method: "POST", body: JSON.stringify(body || {}) }).then((r) => r.json()));
 
   function describe(st) {
     switch (st.do) {
@@ -40,6 +39,9 @@
       case "home": return "Go home";
       case "wait": return `Wait ${st.seconds} s`;
       case "tidy": return "Tidy up (everything into the tray)";
+      case "sort": return "Sort by colour";
+      case "grip": return `Grip with ${st.force_n} N`;
+      case "move": return `Move to ${Math.round(st.x * 100)}, ${Math.round(st.y * 100)}, ${Math.round(st.z * 100)} cm` + (st.yaw ? `, twisted ${Math.round(st.yaw)}\u00b0` : "");
       default: return st.do;
     }
   }
@@ -58,6 +60,15 @@
   // ============================================================ objects ====
   $("o-look").onclick = async () => { if (await runTask("Look", [{ do: "look" }])) document.querySelector('[data-cam="look"]').click(); };
   $("o-tidy").onclick = () => runTask("Tidy up", [{ do: "tidy" }]);
+  $("o-sort").onclick = () => runTask("Sort by colour", [{ do: "sort" }]);
+
+  // Drag-and-drop (3D view or camera picture): pick it up by touch, put it where it was dropped
+  function dropObject(target, label, p) {
+    const inTray = p.x > -0.045 && p.x < 0.205 && p.y > 0.235 && p.y < 0.485;
+    const steps = [{ do: "pick", target, grip: "touch" }, inTray ? { do: "tray" } : { do: "place", x: +p.x.toFixed(3), y: +p.y.toFixed(3) }];
+    toast("info", inTray ? `Moving the ${label} to the tray` : `Moving the ${label} to ${Math.round(p.x * 100)}, ${Math.round(p.y * 100)} cm`, 2500);
+    runTask(`Move the ${label}`, steps);
+  }
   $("taskstop").onclick = () => api.post("/api/task/stop");
   $("h-tray").onclick = () => runTask("Put in tray", [{ do: "tray" }]);
   $("h-back").onclick = () => runTask("Put back", [{ do: "put_back" }]);
@@ -109,6 +120,12 @@
     for (const b of document.querySelectorAll("#ctab-objects button:not(#taskstop), #ctab-routines [data-run]"))
       b.disabled = busy() || b.closest(".card.broken") !== null;
     renderCards(s);
+    const recbar = $("recbar");
+    if (recbar) {
+      recbar.hidden = s.recording === null || s.recording === undefined;
+      if (!recbar.hidden) $("rectext").textContent = `Recording: ${s.recording} step(s) so far. Use the cards, voice, controller or teleop.`;
+    }
+    if ($("set-careful")) $("set-careful").checked = !!s.careful;
   }
 
   // =========================================================== routines ====
@@ -117,6 +134,7 @@
     { name: "Egg to the tray, gently", steps: [{ do: "pick", target: "egg", grip: "touch" }, { do: "tray" }] },
     { name: "Wooden blocks to the tray", steps: ["red", "green", "blue"].flatMap((c) => [{ do: "pick", target: `${c} block`, grip: "touch" }, { do: "tray" }]) },
     { name: "Show me the glass", steps: [{ do: "pick", target: "glass", grip: "touch" }, { do: "wait", seconds: 3 }, { do: "put_back" }] },
+    { name: "Sort by colour", steps: [{ do: "sort" }] },
   ];
   const loadMine = () => { try { return JSON.parse(store.get("routines", "[]")); } catch (e) { return []; } };
   const saveMine = (list) => store.set("routines", JSON.stringify(list));
@@ -128,9 +146,26 @@
     if (editing) return renderEditor(box);
     const head = document.createElement("div");
     head.className = "objhead";
-    head.innerHTML = '<b>Routines</b><span class="m"></span><button class="qbtn primary" id="r-new">+ New routine</button>';
+    head.innerHTML = '<b>Routines</b><span class="m"></span><button class="qbtn" id="r-rec" title="Do things with the cards, voice, controller or teleop; they become a routine">&#9679; Teach by showing</button><button class="qbtn primary" id="r-new">+ New routine</button>';
     box.appendChild(head);
     head.querySelector("#r-new").onclick = () => { editing = { name: "My routine", steps: [{ do: "look" }], index: null }; renderRoutines(); };
+    head.querySelector("#r-rec").onclick = async () => {
+      const r = await api.post("/api/record", { action: "start" });
+      toast(r.ok ? "info" : "warn", r.ok ? "Recording. Do the steps, then press Stop & save." : r.message, 4000);
+    };
+    const recbar = document.createElement("div");
+    recbar.className = "bar task";
+    recbar.id = "recbar";
+    recbar.hidden = true;
+    recbar.innerHTML = '<span style="color:var(--bad)">&#9679;</span><span class="t" id="rectext">Recording...</span><button class="btn primary" id="recstop">Stop &amp; save</button>';
+    box.appendChild(recbar);
+    recbar.querySelector("#recstop").onclick = async () => {
+      const r = await api.post("/api/record", { action: "stop" });
+      if (!r.steps || !r.steps.length) { toast("info", "Nothing was recorded."); return; }
+      editing = { name: "Recorded routine", steps: r.steps, index: null };
+      renderRoutines();
+      toast("ok", `Recorded ${r.steps.length} step(s). Name it and press Save.`);
+    };
     const mine = loadMine();
     const row = (r, i, builtin) => {
       const el = document.createElement("div");
@@ -162,7 +197,8 @@
         <select id="e-type" aria-label="Step type">
           <option value="look">Look at the table</option><option value="pick">Pick up...</option><option value="tray">Put it in the tray</option>
           <option value="put_back">Put it back</option><option value="place">Put it down at...</option><option value="open">Open the hand</option>
-          <option value="home">Go home</option><option value="wait">Wait...</option><option value="tidy">Tidy up</option></select>
+          <option value="grip">Grip with...</option><option value="home">Go home</option><option value="wait">Wait...</option>
+          <option value="tidy">Tidy up</option><option value="sort">Sort by colour</option></select>
         <span id="e-params" class="addrow"></span>
         <button class="btn" id="e-add">Add</button>
       </div>
@@ -173,7 +209,8 @@
       p.innerHTML = t === "pick" ? `<select id="e-obj" aria-label="Which object">${objOpts}</select>
           <select id="e-grip" aria-label="Grip"><option value="touch">by touch</option><option value="2.5">gently</option><option value="6">normally</option><option value="12">firmly</option></select>`
         : t === "place" ? `<label>x <input type="number" id="e-x" value="35" step="1" style="width:64px"> cm</label><label>y <input type="number" id="e-y" value="0" step="1" style="width:64px"> cm</label>`
-        : t === "wait" ? `<input type="number" id="e-s" value="2" min="0" max="60" step="0.5" style="width:64px" aria-label="Seconds"> s` : "";
+        : t === "wait" ? `<input type="number" id="e-s" value="2" min="0" max="60" step="0.5" style="width:64px" aria-label="Seconds"> s`
+        : t === "grip" ? `<input type="number" id="e-f" value="3" min="0.5" max="20" step="0.5" style="width:64px" aria-label="Newtons"> N` : "";
     };
     $("e-type").onchange = params;
     params();
@@ -197,6 +234,7 @@
       if (t === "pick") { st.target = $("e-obj").value; const g = $("e-grip").value; st.grip = g === "touch" ? "touch" : +g; }
       if (t === "place") { st.x = +$("e-x").value / 100; st.y = +$("e-y").value / 100; }
       if (t === "wait") st.seconds = +$("e-s").value;
+      if (t === "grip") st.force_n = +$("e-f").value;
       editing.steps.push(st);
       drawSteps();
     };
@@ -225,6 +263,7 @@
     if (/\b(stop|freeze|halt|emergency)\b/.test(t)) return { stop: true };
     if (/\b(release|unlock)\b/.test(t) && !/\bit\b/.test(t)) return { say: "For safety, press Release on the screen." };
     if (/\b(tidy|clean up|clear the table)\b/.test(t)) return { name: "Tidy up", steps: [{ do: "tidy" }] };
+    if (/\b(sort|organi[sz]e)\b/.test(t)) return { name: "Sort by colour", steps: [{ do: "sort" }] };
     if (/\b(look|scan|what do you see|what's on the table|whats on the table)\b/.test(t)) return { name: "Look", steps: [{ do: "look" }] };
     if (/\b(go home|home)\b/.test(t)) return { name: "Home", steps: [{ do: "home" }] };
     if (/\b(put|place|set|move) (it |that )?back\b/.test(t)) return { name: "Put back", steps: [{ do: "put_back" }] };
@@ -335,8 +374,10 @@
   $("set-voice").onchange = () => { store.set("voice", $("set-voice").checked ? "1" : "0"); applySettings(); };
   $("set-pad").onchange = () => { store.set("pad", $("set-pad").checked ? "1" : "0"); applySettings(); };
   $("set-speak").onchange = () => setSpeak($("set-speak").checked);
+  $("set-careful").onchange = () => api.post("/api/settings", { careful: $("set-careful").checked })
+    .then((r) => toast("info", r.careful ? "Slow & careful: half speed" : "Normal speed", 2000));
   applySettings();
   showTab("objects");
 
-  window.Yoru = { onState, runTask, parseVoice };
+  window.Yoru = { onState, runTask, parseVoice, dropObject, showTab };
 })();

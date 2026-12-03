@@ -257,6 +257,30 @@
   .check.ok .st { background: var(--ok); } .check.bad .st { background: var(--warn); }
   .check b { display: block; } .check small { color: var(--muted); display: block; margin-top: 2px; }
   .check .row { display: flex; gap: 6px; margin-top: 6px; }
+  /* ---------- phones and tablets: stack the panels, bigger touch targets ---------- */
+  @media (max-width: 860px) {
+    html, body { overflow: auto; height: auto; }
+    body { grid-template-rows: auto auto; }
+    .top { flex-wrap: wrap; height: auto; padding: 6px 8px; gap: 6px; }
+    .top .src { order: 10; margin: 0; flex: 1 1 100%; justify-content: center; }
+    .clock, .seg[aria-label="Layout"] { display: none !important; }
+    .body, body.simple .body { display: block; }
+    .rail { display: none !important; }
+    .main { display: block; }
+    .grid { display: flex !important; flex-direction: column; padding: 6px; gap: 6px; }
+    #view { height: 46vh; } #camera { height: 34vh; } #control { height: 75vh; }
+    body.pro #teleop { height: 75vh; } body.pro #tabs { height: 45vh; }
+    .gutter { display: none !important; }
+    .qbtn, .btn { padding: 9px 13px; font-size: 14px; }
+    .ibtn { width: 38px; height: 38px; }
+    .bigstop { padding: 9px 16px; }
+    .settings { right: 8px; left: 8px; width: auto; }
+    .drawer { position: fixed; top: 0; width: 100%; }
+    .pop { width: calc(100vw - 20px) !important; left: 10px !important; }
+    .cards { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+    .toasts { left: 8px; right: 8px; top: 8px; }
+    .toast { max-width: none; }
+  }
   .lightbox { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; z-index: 90; cursor: zoom-out; }
   .lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 8px; }
 </style>
@@ -306,7 +330,7 @@
         <button class="ibtn" title="Reset the view" id="resetview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button></div>
       <div class="pb"><canvas id="c3d" aria-label="3D view of the arm. Click an object to act on it."></canvas>
         <div class="overlay" id="poseov">loading robot...</div>
-        <div class="hint3d"><span class="simple-only">Click an object &middot; drag to turn &middot; scroll to zoom</span><span class="pro-only">click: object &middot; drag: orbit &middot; shift-drag: pan &middot; wheel: zoom</span></div>
+        <div class="hint3d"><span class="simple-only">Click or drag an object &middot; drag empty space to turn &middot; scroll to zoom</span><span class="pro-only">click: object &middot; drag: orbit &middot; shift-drag: pan &middot; wheel: zoom</span></div>
         <div class="quick simple-only">
           <button class="qbtn" id="q-open" title="Open the fingers (drops anything held)">&#9995; Open hand</button>
           <button class="qbtn" id="q-home" title="Move back to the starting pose">&#127968; Home</button>
@@ -316,9 +340,9 @@
 
     <section class="panel" id="camera">
       <div class="ph"><span class="title"><span class="simple-only">What the arm sees</span><span class="pro-only">Wrist camera</span></span><span class="topic pro-only">/wrist_camera/image_raw</span><span class="sp"></span>
-        <span class="hint simple-only">click an object</span>
+        <span class="hint simple-only">click or drag an object</span>
         <div class="seg" role="group" aria-label="Camera view"><button class="on" data-cam="live" title="Live picture">Live</button><button data-cam="look" title="The last picture the arm analysed, with numbered objects">Last look</button></div></div>
-      <div class="pb"><div class="cam"><img id="camimg" alt="Wrist camera. Click an object to act on it." hidden><span class="none" id="camnone">waiting for the camera...</span></div></div>
+      <div class="pb"><div class="cam"><img id="camimg" alt="Wrist camera. Click an object to act on it, or drag it to a new spot." hidden draggable="false"><span class="none" id="camnone">waiting for the camera...</span></div></div>
     </section>
 
     <section class="panel" id="control">
@@ -336,6 +360,7 @@
           <div class="objhead">
             <button class="qbtn primary" id="o-look" title="Move above the table and take a picture">&#128064; Look</button>
             <button class="qbtn" id="o-tidy" title="Put everything into the tray, gripping each thing by touch">&#129529; Tidy up</button>
+            <button class="qbtn" id="o-sort" title="Sort everything into the coloured areas at the front of the table">&#127912; Sort by colour</button>
             <span class="m" id="trayinfo"></span>
           </div>
           <div class="bar hold" id="holdbar" hidden><span class="t" id="holdtext"></span>
@@ -446,6 +471,7 @@
   <label><input type="checkbox" id="set-voice"><span>Voice commands<small>Click the mic and say things like "pick up the egg" or "tidy up". Free, no AI. Chrome / Edge.</small></span></label>
   <label><input type="checkbox" id="set-pad"><span>Game controller<small>Xbox / PlayStation controller: sticks move, RT grips, LT opens, B is the emergency stop.</small></span></label>
   <label><input type="checkbox" id="set-speak"><span>Spoken feedback<small>Say out loud what the arm did.</small></span></label>
+  <label><input type="checkbox" id="set-careful"><span>Slow &amp; careful<small>Half speed for every move. Good when trying something new.</small></span></label>
   <label><input type="checkbox" id="set-ai"><span>AI assistant (chat)<small>Talk to Claude in your own words. Needs an API key with credit.</small></span></label>
 </div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
@@ -458,13 +484,14 @@
     <div class="row" id="ck-ai-row"><input id="keyin2" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave2">Use key</button></div></div></div>
   <div class="btns" style="justify-content:space-between">
     <small class="m">Reopen this any time with the ? button.</small>
-    <button class="btn primary" id="setupdone" style="padding:7px 16px">Start using Yoru Arm</button>
+    <span class="btns"><button class="btn" id="tourbtn">Take the tour</button><button class="btn primary" id="setupdone" style="padding:7px 16px">Start using Yoru Arm</button></span>
   </div>
 </div></div>
 <div class="lightbox" id="lightbox" hidden><img id="lbimg" alt="Camera picture"></div>
 
 <script src="common.js"></script>
 <script src="controls.js" defer></script>
+<script src="tour.js" defer></script>
 <script>
 "use strict";
 const { api, poll, streamer, Viewer3D, fmt, jointMap } = Arm;
@@ -508,6 +535,7 @@ let viewer = null;
 try {
   viewer = new Viewer3D($("c3d"), VIEW_THEMES[theme]);
   viewer.load();
+  viewer.onDropObject = (o, p) => window.Yoru && Yoru.dropObject(nice(o.name), nice(o.name), p);
   viewer.onClick = (cx, cy) => {
     const o = viewer.pickObject(cx, cy);
     if (o) showObjectPopover({ name: o.name, label: nice(o.name), x: o.x, y: o.y, broken: o.broken, fragile: (sceneInfo[o.name] || {}).fragile }, cx, cy);
@@ -596,13 +624,30 @@ function refreshCam(force) {
 }
 setInterval(() => camMode === "live" && refreshCam(), 3000); // re-attach the stream if it dropped
 refreshCam(true);
-$("camimg").addEventListener("click", async (e) => {
+// Camera picture: click an object for actions, or drag it to a new spot on the table
+let camDown = null;
+const camPixel = (e) => {
   const img = $("camimg"), r = img.getBoundingClientRect();
-  const u = (e.clientX - r.left) / r.width * img.naturalWidth, v = (e.clientY - r.top) / r.height * img.naturalHeight;
+  return [(e.clientX - r.left) / r.width * img.naturalWidth, (e.clientY - r.top) / r.height * img.naturalHeight];
+};
+$("camimg").addEventListener("pointerdown", (e) => { if (e.button === 0) { camDown = { x: e.clientX, y: e.clientY, px: camPixel(e) }; e.preventDefault(); } });
+$("camimg").addEventListener("pointerup", async (e) => {
+  if (!camDown) return;
+  const start = camDown;
+  camDown = null;
+  const [u, v] = start.px;
   const res = await api.inspect(u, v, camMode);
   if (!res.ok) { toast("info", res.message === "no object there" ? "Nothing there. Click right on an object." : res.message, 2500); return; }
+  const label = res.label || `${res.color} object`;
+  if (Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 12) { // a drag: move it there
+    const [u2, v2] = camPixel(e);
+    const to = await api.post("/api/project", { u: u2, v: v2, view: camMode });
+    if (!to.ok) { toast("warn", to.message); return; }
+    if (window.Yoru) Yoru.dropObject(res.label || "any", label, to);
+    return;
+  }
   const broken = res.label && last && (last.objects || []).some((o) => o.broken && nice(o.name) === res.label);
-  showObjectPopover({ name: null, label: res.label || `${res.color} object`, x: res.x, y: res.y, fragile: res.fragile,
+  showObjectPopover({ name: null, label, x: res.x, y: res.y, fragile: res.fragile,
                       broken, size: `${Math.round(res.width * 1000)} mm wide, ${Math.round(res.height * 1000)} mm tall` }, e.clientX, e.clientY);
 });
 
@@ -1296,7 +1341,7 @@ poll((s) => {
   if (ghost && !ghostBad && ghost.every((v, i) => Math.abs(v - s.joints[i]) < 1.5)) ghost = null;
   if (viewer) viewer.set({
     joints: jointMap(s.joint_names, s.joints, s.fingers),
-    ghost: ghost ? jointMap(s.joint_names, ghost) : null, ghostBad, objects: s.objects || [],
+    ghost: ghost ? jointMap(s.joint_names, ghost) : null, ghostBad, objects: s.objects || [], zones: s.zones || [],
   });
   $("fl").style.width = Math.min(100, f[0] / 20 * 100) + "%"; $("flv").textContent = fmt(f[0]) + " N";
   $("fr").style.width = Math.min(100, f[1] / 20 * 100) + "%"; $("frv").textContent = fmt(f[1]) + " N";

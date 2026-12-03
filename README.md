@@ -41,6 +41,7 @@ source install/setup.bash
 ```bash
 ros2 launch arm_bringup gazebo.launch.py                # Gazebo + RViz + IK marker + Yoru Arm web UI
 ros2 launch arm_bringup gazebo.launch.py sliders:=true  # ...plus the joint slider window
+ros2 launch arm_bringup gazebo.launch.py light:=true    # no Gazebo window, no RViz: much smoother camera
 ros2 launch arm_bringup gazebo.launch.py gui:=false     # no Gazebo window (faster)
 ros2 launch arm_bringup gazebo.launch.py web:=false     # without the web UI
 ros2 launch arm_bringup display.launch.py               # RViz only (no physics), joint sliders
@@ -104,6 +105,13 @@ appears the first time (reopen it with the **?** button).
 - **Objects** tab: press **Look** and every object on the table gets a card (picture, size)
   with **Tray** and **Pick up** buttons; **Tidy up** puts everything in the tray (4 spots);
   while holding something: Put in tray / Put back / Open hand
+- **Sort by colour**: puts things into red / green / blue / other areas at the front of the table
+- **Drag to move**: drag an object in the 3D view or the camera picture to a new spot (or onto the tray)
+- **Teach by showing** (Routines tab): press record, do things with the cards, voice, controller or
+  teleop, then save what you did as a routine
+- **Safer paths**: the arm lifts above the tallest object (and whatever it holds) before travelling,
+  then goes straight down; **Slow & careful** in Settings halves the speed
+- **Tour**: the setup guide's *Take the tour* walks through everything
 - **Routines** tab: build step-by-step routines (look, pick up X by touch / gently / firmly,
   put in tray, put back, put down at x/y, open, home, wait, tidy up), run and save them
 - **Click any object** in the camera picture or the 3D view for the same actions
@@ -126,6 +134,26 @@ or a glass ends up held at about 2 N, a full soda can at about 3 N.
 roll/pitch/yaw, gripper force, flex sensor bars), Plot (flex forces, pose), Raw messages,
 Publish, Topics. Panels resize by dragging the gaps. Keyboard (Pro only): `W/S` x, `A/D` y,
 `R/F` z, `J/L` roll, `I/K` pitch, `U/O` yaw, `Space` gripper, `H` home.
+
+### Using it from a phone or tablet
+
+The page rearranges itself for small screens. WSL2 runs behind Windows' network, so
+Windows has to forward the port once (PowerShell **as administrator**):
+
+```powershell
+$ip = (wsl hostname -I).Split(" ")[0]
+netsh interface portproxy add v4tov4 listenport=8080 listenaddress=0.0.0.0 connectport=8080 connectaddress=$ip
+New-NetFirewallRule -DisplayName "Yoru Arm" -Direction Inbound -LocalPort 8080 -Protocol TCP -Action Allow
+```
+
+Then open `http://<your PC's Wi-Fi IP>:8080` on the phone (same Wi-Fi). The WSL IP can
+change after a reboot; run the first two lines again if it stops working.
+
+### Real hardware
+
+See [docs/hardware.md](docs/hardware.md): finger force sensors on an Arduino
+(`hardware/arduino/yoru_flex`, read by `ros2 run arm_control flex_serial_bridge`) and a
+RealSense depth camera, publishing the same topics the simulation uses.
 
 ### Emergency stop
 

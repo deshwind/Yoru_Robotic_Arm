@@ -42,6 +42,7 @@
     inspect: (u, v, view) => post("/api/inspect", { u, v, view }),
     skill: (body) => post("/api/skill", body),
     estopRelease: () => post("/api/estop/release"),
+    post,
     demo: (action) => post("/api/demo", { action }),
   };
 
@@ -144,6 +145,25 @@
       m[10] = (far + near) / (near - far); m[11] = -1;
       m[14] = (2 * far * near) / (near - far);
       return m;
+    },
+    invert(m) { // general 4x4 inverse (column-major), from the cofactor expansion
+      const a = m, o = new Float32Array(16);
+      const b00 = a[0] * a[5] - a[1] * a[4], b01 = a[0] * a[6] - a[2] * a[4], b02 = a[0] * a[7] - a[3] * a[4];
+      const b03 = a[1] * a[6] - a[2] * a[5], b04 = a[1] * a[7] - a[3] * a[5], b05 = a[2] * a[7] - a[3] * a[6];
+      const b06 = a[8] * a[13] - a[9] * a[12], b07 = a[8] * a[14] - a[10] * a[12], b08 = a[8] * a[15] - a[11] * a[12];
+      const b09 = a[9] * a[14] - a[10] * a[13], b10 = a[9] * a[15] - a[11] * a[13], b11 = a[10] * a[15] - a[11] * a[14];
+      const det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+      if (!det) return null;
+      const d = 1 / det;
+      o[0] = (a[5] * b11 - a[6] * b10 + a[7] * b09) * d; o[1] = (a[2] * b10 - a[1] * b11 - a[3] * b09) * d;
+      o[2] = (a[13] * b05 - a[14] * b04 + a[15] * b03) * d; o[3] = (a[10] * b04 - a[9] * b05 - a[11] * b03) * d;
+      o[4] = (a[6] * b08 - a[4] * b11 - a[7] * b07) * d; o[5] = (a[0] * b11 - a[2] * b08 + a[3] * b07) * d;
+      o[6] = (a[14] * b02 - a[12] * b05 - a[15] * b01) * d; o[7] = (a[8] * b05 - a[10] * b02 + a[11] * b01) * d;
+      o[8] = (a[4] * b10 - a[5] * b08 + a[7] * b06) * d; o[9] = (a[1] * b08 - a[0] * b10 - a[3] * b06) * d;
+      o[10] = (a[12] * b04 - a[13] * b02 + a[15] * b00) * d; o[11] = (a[9] * b02 - a[8] * b04 - a[11] * b00) * d;
+      o[12] = (a[5] * b07 - a[4] * b09 - a[6] * b06) * d; o[13] = (a[0] * b09 - a[1] * b07 + a[2] * b06) * d;
+      o[14] = (a[13] * b01 - a[12] * b03 - a[14] * b00) * d; o[15] = (a[8] * b03 - a[9] * b01 + a[10] * b00) * d;
+      return o;
     },
     lookAt(eye, at, up) {
       const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -344,16 +364,25 @@
       c.style.touchAction = "none";
       c.addEventListener("pointerdown", (e) => {
         drag = { x: e.clientX, y: e.clientY, view: { ...this.view, target: [...this.view.target] }, pan: e.shiftKey || e.button === 2 };
+        // pressing on an object (left button) drags the OBJECT, not the view
+        if (e.button === 0 && !e.shiftKey && this.onDropObject) drag.obj = this.pickObject(e.clientX, e.clientY);
         c.setPointerCapture(e.pointerId);
       });
       // a click (not a drag) on the view: let the page decide what to do with it
       c.addEventListener("pointerup", (e) => {
-        if (drag && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 5 && e.button === 0 && this.onClick)
-          this.onClick(e.clientX, e.clientY);
+        const moved = drag ? Math.hypot(e.clientX - drag.x, e.clientY - drag.y) : 0;
+        if (drag && drag.obj && moved >= 6 && this.state.dropMarker) this.onDropObject(drag.obj, this.state.dropMarker);
+        else if (drag && moved < 5 && e.button === 0 && this.onClick) this.onClick(e.clientX, e.clientY);
+        if (this.state.dropMarker) { this.state.dropMarker = null; this.draw(); }
       });
       c.addEventListener("contextmenu", (e) => e.preventDefault());
       c.addEventListener("pointermove", (e) => {
         if (!drag) return;
+        if (drag.obj) { // dragging an object: show where it would go
+          this.state.dropMarker = this.tableAt(e.clientX, e.clientY);
+          this.draw();
+          return;
+        }
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y, v = drag.view;
         if (drag.pan) {
           const k = v.dist * 0.0012, s = Math.sin(v.az), co = Math.cos(v.az);
@@ -389,6 +418,25 @@
       if (cw <= 0) return null;
       const r = this.c.getBoundingClientRect();
       return [(cx / cw * 0.5 + 0.5) * r.width, (0.5 - cy / cw * 0.5) * r.height];
+    }
+
+    /** Table-top point (base_link x, y) under a screen position, or null. */
+    tableAt(clientX, clientY) {
+      if (!this.VP) return null;
+      const inv = M.invert(this.VP);
+      if (!inv) return null;
+      const r = this.c.getBoundingClientRect();
+      const nx = ((clientX - r.left) / r.width) * 2 - 1, ny = 1 - ((clientY - r.top) / r.height) * 2;
+      const un = (z) => {
+        const v = [nx, ny, z, 1], o = [0, 0, 0, 0];
+        for (let i = 0; i < 4; i++) for (let k = 0; k < 4; k++) o[i] += inv[k * 4 + i] * v[k];
+        return [o[0] / o[3], o[1] / o[3], o[2] / o[3]];
+      };
+      const a = un(-1), b = un(1), tz = this.state.baseT[14];
+      if (Math.abs(b[2] - a[2]) < 1e-9) return null;
+      const t = (tz - a[2]) / (b[2] - a[2]);
+      if (t < 0) return null;
+      return { x: a[0] + t * (b[0] - a[0]) - this.state.baseT[12], y: a[1] + t * (b[1] - a[1]) - this.state.baseT[13] };
     }
 
     /** The table object under a click, or null. Picks the nearest object centre on screen. */
@@ -501,11 +549,16 @@
         if (spec.alpha < 1) { seeThrough.push(o); continue; }
         this.drawObject(o, spec, 1);
       }
-      if (seeThrough.length) {
+      const ZONE = { red: [0.9, 0.25, 0.2], green: [0.25, 0.75, 0.35], blue: [0.25, 0.45, 0.95], other: [0.6, 0.6, 0.65] };
+      if (seeThrough.length || (s.zones && s.zones.length) || s.dropMarker) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
+        for (const z of s.zones || []) // sorting areas: flat coloured squares on the table
+          this.drawBuf(this.box, M.mul(s.baseT, M.mul(M.translate([z.x, z.y, 0.001]), M.scale([0.07, 0.07, 0.002]))), ZONE[z.color] || ZONE.other, 0.35);
         for (const o of seeThrough) this.drawObject(o, this.scene[o.name], this.scene[o.name].alpha + 0.15);
+        if (s.dropMarker)
+          this.drawBuf(this.cyl, M.mul(s.baseT, M.mul(M.translate([s.dropMarker.x, s.dropMarker.y, 0.002]), M.scale([0.035, 0.035, 0.004]))), t.ghost, 0.7);
         gl.depthMask(true);
         gl.disable(gl.BLEND);
       }

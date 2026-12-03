@@ -30,6 +30,7 @@ setup(
             "pick_place = arm_control.pick_place:main",
             "gripper = arm_control.gripper:main",
             "grip_controller = arm_control.grip_controller:main",
+            "flex_serial_bridge = arm_control.flex_serial_bridge:main",
         ],
     },
 )
