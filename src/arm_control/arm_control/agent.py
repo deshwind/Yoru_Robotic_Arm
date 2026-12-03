@@ -191,6 +191,12 @@ class ArmAgent:
         self.busy = True
         self._stop.clear()
         before = len(self.messages)  # to undo a turn the API never answered
+        if not self.has_credentials():
+            self.emit({"type": "error", "text": "No API key yet. Click the key icon at the top of this panel and paste "
+                                                 "an Anthropic API key (or start the simulation with ANTHROPIC_API_KEY set)."})
+            self.busy = False
+            self.emit({"type": "done"})
+            return
         self.messages.append({"role": "user", "content": user_text})
         try:
             self._loop()
@@ -211,8 +217,11 @@ class ArmAgent:
         except anthropic.APIStatusError as e:
             self.emit({"type": "error", "text": f"API error {e.status_code}: {e.message}"})
             del self.messages[before:]
-        except anthropic.AnthropicError as e:  # e.g. no credentials configured at all
+        except anthropic.AnthropicError as e:
             self.emit({"type": "error", "text": str(e)})
+            del self.messages[before:]
+        except Exception as e:  # never let the chat die silently
+            self.emit({"type": "error", "text": f"Something went wrong: {type(e).__name__}: {e}"})
             del self.messages[before:]
         finally:
             self.busy = False

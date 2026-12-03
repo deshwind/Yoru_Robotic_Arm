@@ -15,11 +15,12 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; }
   body { background: var(--app); color: var(--text); font: 12.5px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: 44px 1fr; }
+  button, input, textarea, select { font: inherit; color: inherit; }
   /* top bar */
   .top { display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
   .logo { width: 26px; height: 26px; border-radius: 6px; background: linear-gradient(135deg, var(--accent), #5b45d6); display: grid; place-items: center; }
   .logo svg { width: 15px; }
-  .crumb { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 6px; }
+  .crumb { display: flex; align-items: center; gap: 6px; padding: 5px 9px; }
   .crumb .dim { color: var(--muted); }
   .src { margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 6px; background: var(--input); font-family: var(--mono); font-size: 12px; color: var(--muted); }
   .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px #f2667a22; }
@@ -29,14 +30,14 @@
   .ibtn:hover { background: var(--input); color: var(--text); }
   .ibtn.active { color: var(--accent); background: #9b87f51a; }
   .ibtn svg { width: 16px; height: 16px; }
-  /* body */
+  /* layout */
   .body { display: grid; grid-template-columns: 44px 1fr; min-height: 0; }
   .rail { background: var(--head); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; }
   .main { position: relative; min-height: 0; display: grid; }
   .grid { display: grid; gap: 4px; padding: 4px; min-height: 0;
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(0, 0.85fr);
-    grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
-    grid-template-areas: "view plot teleop" "view raw publish"; }
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.1fr) minmax(0, 0.9fr);
+    grid-template-rows: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-areas: "view chat teleop" "camera chat tabs"; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
   .panel:focus-within { border-color: #9b87f566; }
   .ph { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
@@ -44,42 +45,102 @@
   .ph .topic { font-family: var(--mono); font-size: 11.5px; color: var(--muted); background: var(--input); padding: 2px 7px; border-radius: 4px; border: 0; }
   .ph .sp { flex: 1; }
   .pb { flex: 1; min-height: 0; position: relative; }
-  #view { grid-area: view; } #plot { grid-area: plot; } #raw { grid-area: raw; } #teleop { grid-area: teleop; } #publish { grid-area: publish; }
+  #view { grid-area: view; } #camera { grid-area: camera; } #chat { grid-area: chat; } #teleop { grid-area: teleop; } #tabs { grid-area: tabs; }
   canvas { width: 100%; height: 100%; display: block; }
   #c3d { cursor: grab; }
   .overlay { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 1px; font-family: var(--mono); font-size: 11.5px; background: #0f0f13cc; padding: 6px 9px; border-radius: 4px; border: 1px solid var(--line); pointer-events: none; white-space: pre; }
   .overlay b { color: var(--muted); font-weight: 400; }
   .hint3d { position: absolute; right: 8px; bottom: 6px; font-size: 11px; color: var(--muted); pointer-events: none; }
-  .legend { position: absolute; top: 6px; left: 46px; display: flex; gap: 12px; font-size: 11.5px; pointer-events: none; }
-  .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 5px; }
-  /* raw messages */
-  .tree { position: absolute; inset: 0; overflow: auto; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre; }
-  .k { color: #9ecbff; } .n { color: #f7df71; } .s { color: #5cd6a9; } .b { color: #f5774d; } .m { color: var(--muted); }
+  /* camera */
+  .cam { position: absolute; inset: 0; display: grid; place-items: center; background: #0b0b0e; }
+  .cam img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
+  .cam .none { color: var(--muted); }
+  .seg { display: inline-flex; background: var(--input); border-radius: 4px; padding: 2px; }
+  .seg button { border: 0; background: none; padding: 1px 8px; border-radius: 3px; cursor: pointer; color: var(--muted); font-size: 11.5px; }
+  .seg button.on { background: var(--accent-2); color: #fff; }
+  /* chat */
+  .chat { position: absolute; inset: 0; display: flex; flex-direction: column; }
+  .msgs { flex: 1; overflow-y: auto; padding: 14px 14px 6px; display: flex; flex-direction: column; gap: 10px; scroll-behavior: smooth; }
+  .bubble { max-width: 88%; padding: 9px 12px; border-radius: 12px; line-height: 1.5; font-size: 13px; overflow-wrap: anywhere; animation: pop .18s ease-out; }
+  @keyframes pop { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .bubble.user { align-self: flex-end; background: var(--accent-2); color: #fff; border-bottom-right-radius: 4px; white-space: pre-wrap; }
+  .turn { align-self: flex-start; max-width: 92%; display: flex; flex-direction: column; gap: 6px; }
+  .bubble.ai { background: var(--input); border-bottom-left-radius: 4px; }
+  .bubble.ai p { margin: 0 0 6px; } .bubble.ai p:last-child { margin: 0; }
+  .bubble.ai ul { margin: 2px 0 6px; padding-left: 18px; }
+  .bubble.ai code { font-family: var(--mono); font-size: 12px; background: #0f0f13; padding: 1px 4px; border-radius: 3px; }
+  .bubble.err { background: #f2667a22; border: 1px solid #f2667a55; color: #ffb3bd; }
+  .step { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: #1b1b22; cursor: pointer; user-select: none; }
+  .step .ic { width: 14px; height: 14px; flex: none; display: grid; place-items: center; }
+  .step .lbl { color: var(--text); }
+  .step .t { margin-left: auto; font-family: var(--mono); font-size: 11px; }
+  .step.ok .ic { color: var(--ok); } .step.fail .ic { color: var(--bad); }
+  .spin { width: 12px; height: 12px; border: 2px solid #9b87f544; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .detail { display: none; font: 11px/1.5 var(--mono); white-space: pre-wrap; color: var(--muted); background: #0f0f13; border-radius: 6px; padding: 6px 8px; margin-top: -2px; max-height: 180px; overflow: auto; }
+  .step.open + .detail { display: block; }
+  .shot { width: 220px; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; display: block; }
+  .typing { align-self: flex-start; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; padding: 2px 4px; }
+  .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); display: inline-block; animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  .welcome { color: var(--muted); text-align: center; margin: auto; max-width: 330px; padding: 10px; }
+  .welcome h3 { color: var(--text); font-size: 15px; margin: 0 0 6px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 0 12px 8px; }
+  .chip { border: 1px solid var(--line); background: #1b1b22; color: var(--text); border-radius: 14px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
+  .chip:hover { border-color: var(--accent); }
+  .composer { display: flex; gap: 6px; align-items: flex-end; padding: 8px 10px 10px; border-top: 1px solid var(--line); background: var(--head); }
+  .composer textarea { flex: 1; resize: none; min-height: 38px; max-height: 120px; background: var(--input); border: 1px solid var(--line); border-radius: 10px; padding: 9px 11px; font-size: 13px; line-height: 1.4; }
+  .composer textarea:focus { outline: 1px solid var(--accent); }
+  .round { width: 38px; height: 38px; border-radius: 10px; border: 0; display: grid; place-items: center; cursor: pointer; background: var(--input); color: var(--muted); flex: none; }
+  .round svg { width: 18px; height: 18px; }
+  .round.send { background: var(--accent-2); color: #fff; }
+  .round.send:disabled { opacity: .4; cursor: default; }
+  .round.stop { background: var(--bad); color: #fff; }
+  .round.rec { background: var(--bad); color: #fff; animation: blink 1s infinite; }
+  .keybox { margin: 10px 12px; padding: 12px; border: 1px solid #9b87f555; background: #9b87f514; border-radius: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .keybox[hidden] { display: none; }
+  .keybox .row { display: flex; gap: 6px; }
+  .keybox input { flex: 1; background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font-family: var(--mono); font-size: 12px; }
+  .keybox small { color: var(--muted); }
+  .keybox a { color: var(--accent); }
   /* teleop */
   .form { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
   .field { display: grid; grid-template-columns: 46px 1fr 62px; gap: 8px; align-items: center; }
   .field label { font-family: var(--mono); color: var(--muted); }
-  .field input[type=number] { width: 100%; background: var(--input); border: 1px solid var(--line); color: var(--text); border-radius: 4px; padding: 3px 6px; font: 12px var(--mono); text-align: right; }
+  .field input[type=number] { width: 100%; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; font: 12px var(--mono); text-align: right; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   .sect { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-top: 4px; display: flex; gap: 6px; align-items: baseline; }
   .sect span { text-transform: none; letter-spacing: 0; font-size: 11px; }
   .btns { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .btn { font: inherit; background: var(--input); border: 1px solid var(--line); color: var(--text); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
+  .btn { background: var(--input); border: 1px solid var(--line); padding: 4px 10px; border-radius: 4px; cursor: pointer; }
   .btn:hover { border-color: var(--muted); }
-  .btn:disabled { opacity: .45; cursor: default; }
   .btn.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; font-weight: 600; }
   .btn.primary:hover { background: var(--accent); }
   .btn.danger { color: var(--bad); border-color: #f2667a55; }
-  .chip { display: inline-flex; align-items: center; gap: 6px; }
-  .chip i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .chipbtn { display: inline-flex; align-items: center; gap: 6px; }
+  .chipbtn i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .chipbtn.broken { text-decoration: line-through; color: var(--muted); }
   .chk { display: flex; gap: 6px; align-items: center; color: var(--muted); }
-  .grip { display: flex; gap: 8px; align-items: center; }
-  .grip .state { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin-left: auto; }
-  .grip .state.hold { color: var(--ok); }
-  textarea { flex: 1; min-height: 90px; resize: none; background: var(--input); border: 1px solid var(--line); color: var(--text); border-radius: 4px; padding: 8px; font: 12px/1.5 var(--mono); }
-  textarea:focus, input:focus { outline: 1px solid var(--accent); }
+  .flex { display: grid; grid-template-columns: 54px 1fr 52px; gap: 6px 8px; align-items: center; font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .meter { height: 8px; background: var(--input); border-radius: 4px; overflow: hidden; }
+  .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--ok), var(--warn), var(--bad)); background-size: 100% 100%; transition: width .1s; }
+  .gstate { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+  .gstate.hold { color: var(--ok); }
   .msg { font-family: var(--mono); font-size: 11.5px; color: var(--ok); min-height: 16px; }
   .msg.bad { color: var(--bad); }
+  /* tabs panel */
+  .tabs { display: flex; gap: 2px; }
+  .tabs button { background: none; border: 0; color: var(--muted); padding: 4px 9px; border-radius: 4px; cursor: pointer; font-weight: 600; }
+  .tabs button.on { color: var(--text); background: var(--input); }
+  .tab { position: absolute; inset: 0; }
+  .tab[hidden] { display: none; }
+  .legend { position: absolute; top: 6px; left: 46px; display: flex; gap: 12px; font-size: 11.5px; pointer-events: none; }
+  .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 5px; }
+  .tree { position: absolute; inset: 30px 0 0; overflow: auto; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre; }
+  .tbar { position: absolute; top: 0; left: 0; right: 0; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-bottom: 1px solid var(--line); }
+  .k { color: #9ecbff; } .n { color: #f7df71; } .s { color: #5cd6a9; } .b { color: #f5774d; } .m { color: var(--muted); }
+  textarea.json { flex: 1; min-height: 90px; resize: none; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font: 12px/1.5 var(--mono); }
   select.topic { appearance: none; cursor: pointer; }
   /* resizable layout */
   .gutter { position: absolute; z-index: 5; }
@@ -87,29 +148,31 @@
   .gutter.h { cursor: row-resize; height: 8px; }
   .gutter:hover, .gutter.drag { background: #9b87f555; }
   body.resizing { user-select: none; }
-  body.resizing canvas { pointer-events: none; }
+  body.resizing canvas, body.resizing img { pointer-events: none; }
   /* topics drawer */
   .drawer { position: absolute; z-index: 10; left: 0; top: 0; bottom: 0; width: 340px; background: var(--panel); border-right: 1px solid var(--line); box-shadow: 8px 0 24px #0008; display: flex; flex-direction: column; }
   .drawer[hidden] { display: none; }
-  .drawer input { margin: 8px; background: var(--input); border: 1px solid var(--line); color: var(--text); border-radius: 4px; padding: 6px 8px; font: 12px var(--mono); }
+  .drawer input { margin: 8px; background: var(--input); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; font: 12px var(--mono); }
   .topics { overflow: auto; flex: 1; }
   .trow { padding: 6px 12px; border-bottom: 1px solid var(--line); }
   .trow .tn { font-family: var(--mono); }
   .trow .tt { color: var(--muted); font-size: 11.5px; display: flex; gap: 10px; }
   .trow .tt span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  /* keyboard hints */
   .keys { display: grid; grid-template-columns: repeat(3, auto); gap: 3px 10px; color: var(--muted); font-size: 11.5px; justify-content: start; }
   kbd { font: 11px var(--mono); background: var(--input); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; color: var(--text); }
   .keys.armed kbd { border-color: #9b87f588; }
+  .lightbox { position: fixed; inset: 0; background: #000c; display: grid; place-items: center; z-index: 50; cursor: zoom-out; }
+  .lightbox[hidden] { display: none; }
+  .lightbox img { max-width: 92vw; max-height: 90vh; border-radius: 8px; }
 </style>
 </head>
 <body>
 <div class="top">
   <div class="logo" title="Arm Studio"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h8M9 20v-5l6-6 4 3"/><circle cx="9" cy="15" r="1.4" fill="#fff"/><circle cx="15" cy="9" r="1.4" fill="#fff"/></svg></div>
-  <div class="crumb"><span class="dim">Layout</span> Arm teleop</div>
+  <div class="crumb"><span class="dim">Layout</span> Smart arm</div>
   <div class="src"><span class="dot" id="dot"></span><span id="src">http://localhost:8080 &middot; web_control</span></div>
   <span class="clock" id="clock"></span>
-  <button class="ibtn" title="Stop (Esc)" id="topstop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+  <button class="ibtn" title="Stop everything (Esc)" id="topstop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
 </div>
 
 <div class="body">
@@ -134,29 +197,53 @@
         <div class="hint3d">drag: orbit &middot; shift/right-drag: pan &middot; wheel: zoom</div></div>
     </section>
 
-    <section class="panel" id="plot">
-      <div class="ph"><span class="title">Plot</span>
-        <select class="topic" id="series"><option value="rpy">tool roll / pitch / yaw (deg)</option><option value="xyz">tool x / y / z (cm)</option></select>
-        <span class="sp"></span>
-        <select class="topic" id="window"><option value="10">10 s</option><option value="20" selected>20 s</option><option value="60">60 s</option></select></div>
-      <div class="pb"><canvas id="cplot"></canvas>
-        <div class="legend" id="legend"></div></div>
+    <section class="panel" id="camera">
+      <div class="ph"><span class="title">Wrist camera</span><span class="topic">/wrist_camera/image_raw</span><span class="sp"></span>
+        <div class="seg" role="group" aria-label="Camera view"><button class="on" data-cam="live">Live</button><button data-cam="look">Last look</button></div></div>
+      <div class="pb"><div class="cam"><img id="camimg" alt="Wrist camera"><span class="none" id="camnone">waiting for the camera...</span></div></div>
     </section>
 
-    <section class="panel" id="raw">
-      <div class="ph"><span class="title">Raw Messages</span>
-        <select class="topic" id="rawtopic"><option>/joint_states</option><option>/tool_pose</option><option>/gripper</option><option>/blocks</option><option>/web/last_command</option><option>/demo/log</option></select>
-        <span class="sp"></span><label class="chk"><input type="checkbox" id="pause"> pause</label></div>
-      <div class="pb"><div class="tree" id="tree"></div></div>
+    <section class="panel" id="chat">
+      <div class="ph"><span class="title">Assistant</span><span class="topic" id="model">AI</span><span class="sp"></span>
+        <button class="ibtn" title="API key" id="keybtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg></button>
+        <button class="ibtn" title="New chat" id="newchat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button></div>
+      <div class="pb"><div class="chat">
+        <div class="keybox" id="keybox" hidden>
+          <b>Connect the AI</b>
+          <small>Paste an Anthropic API key (from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>). It's kept in memory only, so you'll paste it again after a restart. To make it permanent, start the simulation with <code>export ANTHROPIC_API_KEY=...</code> set.</small>
+          <div class="row"><input id="keyin" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave">Use key</button></div>
+          <small id="keymsg"></small>
+        </div>
+        <div class="msgs" id="msgs" aria-live="polite">
+          <div class="welcome" id="welcome"><h3>Tell the arm what to do</h3>It can look at the table with its wrist camera, work out what each object is, and choose a gentle or firm grip using the flex sensors on its fingers.</div>
+        </div>
+        <div class="chips" id="chips"></div>
+        <div class="composer">
+          <button class="round" id="mic" title="Speak (Chrome/Edge)" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <textarea id="input" rows="1" placeholder="e.g. put the egg in the tray, gently" aria-label="Message"></textarea>
+          <button class="round send" id="send" title="Send (Enter)"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5l18-8.5L3 3.5v6.6l12 1.9-12 1.9z"/></svg></button>
+        </div>
+      </div></div>
     </section>
 
     <section class="panel" id="teleop">
       <div class="ph"><span class="title">Teleop</span><span class="topic">POST /api/pose</span><span class="sp"></span>
         <label class="chk" style="padding-right:6px"><input type="checkbox" id="auto" checked> move on change</label></div>
-      <div class="pb"><div class="form" id="form">
-        <div class="sect">Position <span>metres, from the robot's base</span></div>
+      <div class="pb"><div class="form">
+        <div class="sect">Gripper <span>flex sensors on the finger pads</span></div>
+        <div class="flex">
+          <span>left</span><div class="meter"><i id="fl"></i></div><span id="flv">-- N</span>
+          <span>right</span><div class="meter"><i id="fr"></i></div><span id="frv">-- N</span>
+        </div>
+        <div class="field"><label for="r-force">force</label><input type="range" id="r-force" min="1" max="20" step="0.5" value="5"><span class="gstate" id="forcev">5 N</span></div>
+        <div class="btns">
+          <button class="btn" id="gopen">Open</button>
+          <button class="btn" id="ggrip">Grip</button>
+          <span class="gstate" id="gstate">--</span>
+        </div>
+        <div class="sect">Position <span>metres from the robot base</span></div>
         <div id="f-pos"></div>
-        <div class="sect">Orientation <span>degrees; 0, 0, 0 = gripper pointing down</span></div>
+        <div class="sect">Orientation <span>degrees; 0, 0, 0 = pointing down</span></div>
         <div id="f-rot"></div>
         <div id="f-speed"></div>
         <div class="btns">
@@ -166,29 +253,15 @@
           <button class="btn danger" id="stop">Stop</button>
         </div>
         <div class="msg" id="tmsg"></div>
-
-        <div class="sect">Gripper</div>
-        <div class="grip">
-          <button class="btn" id="gopen">Open</button>
-          <button class="btn" id="gclose">Close</button>
-          <input type="range" id="gwidth" min="0" max="80" step="1" value="80" aria-label="Gripper opening in mm" style="flex:1">
-          <span class="state" id="gstate">-- mm</span>
-        </div>
-
-        <div class="sect">Blocks <span>go above one, then lower, close, lift</span></div>
-        <div class="btns" id="blockbtns"><span class="m">waiting for Gazebo...</span></div>
+        <div class="sect">Objects <span>go above one</span></div>
+        <div class="btns" id="objbtns"><span class="m">waiting for Gazebo...</span></div>
         <div class="btns">
           <button class="btn" id="lower">Lower to grasp</button>
           <button class="btn" id="lift">Lift</button>
+          <button class="btn" id="resetscene">Reset scene</button>
+          <button class="btn" id="demo">Blocks demo</button>
         </div>
-
-        <div class="sect">Task</div>
-        <div class="btns">
-          <button class="btn primary" id="demo">Run pick &amp; place demo</button>
-          <button class="btn" id="resetblocks">Reset blocks</button>
-        </div>
-
-        <div class="sect">Keyboard <span>(not while typing in a box; Shift = fine steps)</span></div>
+        <div class="sect">Keyboard <span>(not while typing; Shift = fine)</span></div>
         <div class="keys" id="keys">
           <span><kbd>W</kbd>/<kbd>S</kbd> x</span><span><kbd>A</kbd>/<kbd>D</kbd> y</span><span><kbd>R</kbd>/<kbd>F</kbd> z</span>
           <span><kbd>J</kbd>/<kbd>L</kbd> roll</span><span><kbd>I</kbd>/<kbd>K</kbd> pitch</span><span><kbd>U</kbd>/<kbd>O</kbd> yaw</span>
@@ -197,18 +270,34 @@
       </div></div>
     </section>
 
-    <section class="panel" id="publish">
-      <div class="ph"><span class="title">Publish</span><span class="topic">POST</span>
-        <select class="topic" id="ptopic"><option value="pose">/api/pose</option><option value="joints">/api/joints</option><option value="gripper">/api/gripper</option></select><span class="sp"></span></div>
-      <div class="pb"><div class="form">
-        <textarea id="json" spellcheck="false"></textarea>
-        <div class="btns"><button class="btn primary" id="send">Publish</button><button class="btn" id="fill">Fill from robot</button></div>
-        <div class="msg" id="pmsg"></div>
-      </div></div>
+    <section class="panel" id="tabs">
+      <div class="ph"><div class="tabs" role="tablist">
+        <button class="on" data-tab="plot" role="tab">Plot</button><button data-tab="raw" role="tab">Raw</button><button data-tab="publish" role="tab">Publish</button></div><span class="sp"></span></div>
+      <div class="pb">
+        <div class="tab" id="tab-plot">
+          <canvas id="cplot"></canvas><div class="legend" id="legend"></div>
+          <div style="position:absolute;top:4px;right:6px;display:flex;gap:6px">
+            <select class="topic" id="series"><option value="flex">flex force (N)</option><option value="rpy">roll/pitch/yaw (deg)</option><option value="xyz">x/y/z (cm)</option></select>
+            <select class="topic" id="window"><option value="10">10 s</option><option value="20" selected>20 s</option><option value="60">60 s</option></select>
+          </div>
+        </div>
+        <div class="tab" id="tab-raw" hidden>
+          <div class="tbar"><select class="topic" id="rawtopic"><option>/gripper/state</option><option>/joint_states</option><option>/tool_pose</option><option>/objects</option><option>/web/last_command</option><option>/demo/log</option></select>
+            <span style="flex:1"></span><label class="chk"><input type="checkbox" id="pause"> pause</label></div>
+          <div class="tree" id="tree"></div>
+        </div>
+        <div class="tab" id="tab-publish" hidden><div class="form">
+          <div class="btns"><span class="m">POST</span><select class="topic" id="ptopic"><option value="pose">/api/pose</option><option value="joints">/api/joints</option><option value="gripper">/api/gripper</option></select></div>
+          <textarea class="json" id="json" spellcheck="false"></textarea>
+          <div class="btns"><button class="btn primary" id="send2">Publish</button><button class="btn" id="fill">Fill from robot</button></div>
+          <div class="msg" id="pmsg"></div>
+        </div></div>
+      </div>
     </section>
   </div>
   </div>
 </div>
+<div class="lightbox" id="lightbox" hidden><img id="lbimg" alt="Camera picture"></div>
 
 <script src="common.js"></script>
 <script>
@@ -217,104 +306,213 @@ const { api, poll, streamer, Viewer3D, fmt, jointMap } = Arm;
 const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let last = null; // latest /api/state
+let sceneInfo = {}; // object name -> {label, height, ...}
+api.scene().then((sc) => { for (const o of sc || []) sceneInfo[o.name] = o; }).catch(() => {});
 
-// ---------------------------------------------------------------- 3D ----
+// ================================================================ 3D ====
 let viewer = null;
 try {
-  viewer = new Viewer3D($("c3d"), {
-    bg: [0.09, 0.09, 0.114], grid: [0.2, 0.2, 0.25], ghost: [0.61, 0.53, 0.96], bad: [0.95, 0.4, 0.48],
-  });
+  viewer = new Viewer3D($("c3d"), { bg: [0.09, 0.09, 0.114], grid: [0.2, 0.2, 0.25], ghost: [0.61, 0.53, 0.96], bad: [0.95, 0.4, 0.48] });
   viewer.load();
 } catch (e) {
   $("poseov").textContent = "3D view unavailable: " + e.message;
 }
 $("resetview").onclick = () => viewer && viewer.resetView();
 
-// --------------------------------------------------------------- plot ----
-const hist = []; // {t, roll, pitch, yaw, x, y, z}
-const plotC = $("cplot"), pctx = plotC.getContext("2d");
-const SERIES = {
-  rpy: { keys: [["roll", "--c1"], ["pitch", "--c2"], ["yaw", "--c3"]], lo: -180, hi: 180, step: 90, scale: 1 },
-  xyz: { keys: [["x", "--c1"], ["y", "--c2"], ["z", "--c3"]], lo: -60, hi: 80, step: 20, scale: 100 },
+// ============================================================ camera ====
+let camMode = "live", camBusy = false;
+document.querySelectorAll("[data-cam]").forEach((b) => (b.onclick = () => {
+  camMode = b.dataset.cam;
+  document.querySelectorAll("[data-cam]").forEach((x) => x.classList.toggle("on", x === b));
+  refreshCam(true);
+}));
+function refreshCam(force) {
+  if (camBusy && !force) return;
+  camBusy = true;
+  const url = (camMode === "live" ? "/api/camera.jpg" : "/api/camera/annotated.jpg") + "?t=" + Date.now();
+  const img = new Image();
+  img.onload = () => { $("camimg").src = img.src; $("camnone").hidden = true; $("camimg").hidden = false; camBusy = false; };
+  img.onerror = () => { $("camnone").textContent = camMode === "live" ? "waiting for the camera..." : "no look yet: ask the assistant to look at the table"; $("camnone").hidden = false; $("camimg").hidden = true; camBusy = false; };
+  img.src = url;
+}
+setInterval(() => camMode === "live" && refreshCam(), 400);
+refreshCam(true);
+$("camimg").onclick = () => openLightbox($("camimg").src);
+function openLightbox(src) { $("lbimg").src = src; $("lightbox").hidden = false; }
+$("lightbox").onclick = () => ($("lightbox").hidden = true);
+
+// ============================================================== chat ====
+const SUGGESTIONS = [
+  "What's on the table?",
+  "Put the egg in the tray, gently",
+  "Put all the wooden blocks in the tray",
+  "Pick up the glass and move it to the front",
+  "How hard are you gripping right now?",
+];
+const msgs = $("msgs");
+let chatAfter = 0, chatBusy = false, turn = null, aiBubble = null, aiText = "", typing = null, steps = {};
+function renderChips() {
+  $("chips").innerHTML = "";
+  for (const s of SUGGESTIONS) {
+    const c = document.createElement("button");
+    c.className = "chip";
+    c.textContent = s;
+    c.onclick = () => sendChat(s);
+    $("chips").appendChild(c);
+  }
+}
+renderChips();
+function nearBottom() { return msgs.scrollHeight - msgs.scrollTop - msgs.clientHeight < 80; }
+function scroll(force) { if (force || nearBottom()) msgs.scrollTop = msgs.scrollHeight; }
+function md(text) { // tiny, safe markdown: escape first, then **bold**, `code`, lists, paragraphs
+  const lines = esc(text).split("\n");
+  let html = "", list = false;
+  for (const raw of lines) {
+    const l = raw.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+    if (/^\s*[-*] /.test(raw)) { if (!list) { html += "<ul>"; list = true; } html += `<li>${l.replace(/^\s*[-*] /, "")}</li>`; continue; }
+    if (list) { html += "</ul>"; list = false; }
+    if (l.trim()) html += `<p>${l}</p>`;
+  }
+  return html + (list ? "</ul>" : "");
+}
+function ensureTurn() {
+  if (!turn) { turn = document.createElement("div"); turn.className = "turn"; msgs.insertBefore(turn, typing); }
+  return turn;
+}
+function setTyping(text) {
+  if (!typing) { typing = document.createElement("div"); typing.className = "typing"; msgs.appendChild(typing); }
+  typing.innerHTML = `<i></i><i></i><i></i><span>${esc(text)}</span>`;
+  typing.hidden = false;
+  scroll();
+}
+function endTyping() { if (typing) typing.hidden = true; }
+function addBubble(cls, html) {
+  const b = document.createElement("div");
+  b.className = "bubble " + cls;
+  b.innerHTML = html;
+  if (cls === "user") { msgs.insertBefore(b, typing); turn = null; aiBubble = null; }
+  else ensureTurn().appendChild(b);
+  $("welcome").hidden = true;
+  scroll(cls === "user");
+  return b;
+}
+function handleEvent(e) {
+  if (e.type === "reset") { msgs.querySelectorAll(".turn,.bubble").forEach((x) => x.remove()); $("welcome").hidden = false; turn = aiBubble = null; return; }
+  if (e.type === "user") { addBubble("user", esc(e.text)); setTyping("Thinking..."); return; }
+  if (e.type === "status") { setTyping(e.text); return; }
+  if (e.type === "text") {
+    if (!aiBubble) { aiBubble = addBubble("ai", ""); aiText = ""; }
+    aiText += e.text;
+    aiBubble.innerHTML = md(aiText);
+    scroll();
+    return;
+  }
+  if (e.type === "tool") {
+    aiBubble = null; // text after a tool goes in a new bubble
+    const s = document.createElement("div");
+    s.className = "step";
+    s.innerHTML = `<span class="ic"><span class="spin"></span></span><span class="lbl">${esc(e.label)}</span><span class="t"></span>`;
+    const d = document.createElement("div");
+    d.className = "detail";
+    d.textContent = JSON.stringify(e.input, null, 1);
+    s.onclick = () => s.classList.toggle("open");
+    ensureTurn().append(s, d);
+    steps[e.id] = { s, d };
+    setTyping("Working...");
+    return;
+  }
+  if (e.type === "tool_done") {
+    const st = steps[e.id];
+    if (!st) return;
+    st.s.classList.add(e.ok ? "ok" : "fail");
+    st.s.querySelector(".ic").innerHTML = e.ok ? "&#10003;" : "&#10007;";
+    if (e.seconds !== undefined) st.s.querySelector(".t").textContent = e.seconds + " s";
+    st.d.textContent = typeof e.summary === "string" ? e.summary : JSON.stringify(e.summary, null, 1);
+    scroll();
+    return;
+  }
+  if (e.type === "image") {
+    const img = document.createElement("img");
+    img.className = "shot";
+    img.src = "data:image/jpeg;base64," + e.b64;
+    img.alt = "What the wrist camera saw";
+    img.onclick = () => openLightbox(img.src);
+    ensureTurn().appendChild(img);
+    scroll();
+    return;
+  }
+  if (e.type === "error") { addBubble("err", esc(e.text)); return; }
+  if (e.type === "done") { endTyping(); turn = null; aiBubble = null; }
+}
+function setBusy(b) {
+  chatBusy = b;
+  const send = $("send");
+  send.className = "round " + (b ? "stop" : "send");
+  send.title = b ? "Stop" : "Send (Enter)";
+  send.innerHTML = b ? '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>'
+                     : '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5l18-8.5L3 3.5v6.6l12 1.9-12 1.9z"/></svg>';
+  $("chips").hidden = b || msgs.querySelector(".bubble") !== null;
+}
+async function chatPoll() {
+  for (;;) {
+    try {
+      const r = await api.chat(chatAfter);
+      if (r.events) {
+        if (r.events.length && r.events[0].n > chatAfter + 1 && chatAfter > 0) { /* missed some: fine */ }
+        for (const e of r.events) handleEvent(e);
+        chatAfter = r.last;
+      }
+      $("model").textContent = r.model || "AI";
+      if (!r.available) { $("keybox").hidden = false; $("keymsg").textContent = r.unavailable_reason; }
+      else if (!r.has_key && $("keybox").dataset.dismissed !== "1") $("keybox").hidden = false;
+      setBusy(!!r.busy);
+    } catch (e) { /* server restarting */ }
+    await new Promise((res) => setTimeout(res, chatBusy ? 150 : 500));
+  }
+}
+chatPoll();
+async function sendChat(text) {
+  text = (text || $("input").value).trim();
+  if (!text || chatBusy) return;
+  $("input").value = "";
+  autosize();
+  setBusy(true);
+  const r = await api.chatSend(text);
+  if (!r.ok) { addBubble("err", esc(r.message || "couldn't send")); setBusy(false); }
+}
+$("send").onclick = () => (chatBusy ? api.chatStop() : sendChat());
+function autosize() { const t = $("input"); t.style.height = "auto"; t.style.height = Math.min(120, t.scrollHeight) + "px"; }
+$("input").addEventListener("input", autosize);
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendChat(); }
+});
+$("newchat").onclick = async () => { const r = await api.chatReset(); if (!r.ok) addBubble("err", esc(r.message)); else { renderChips(); $("chips").hidden = false; } };
+$("keybtn").onclick = () => { const k = $("keybox"); k.hidden = !k.hidden; k.dataset.dismissed = k.hidden ? "1" : "0"; if (!k.hidden) $("keyin").focus(); };
+$("keysave").onclick = async () => {
+  const r = await api.chatKey($("keyin").value);
+  $("keymsg").textContent = r.message;
+  if (r.ok) { $("keyin").value = ""; setTimeout(() => { $("keybox").hidden = true; $("keybox").dataset.dismissed = "1"; }, 900); }
 };
-function drawLegend() {
-  $("legend").innerHTML = SERIES[$("series").value].keys.map(([k, c]) => `<span><i style="background:var(${c})"></i>${k}</span>`).join("");
-}
-$("series").onchange = () => { drawLegend(); drawPlot(); };
-drawLegend();
-let targetPose = null; // last successfully sent pose
-function drawPlot() {
-  const dpr = devicePixelRatio || 1, r = plotC.getBoundingClientRect();
-  if (plotC.width !== Math.round(r.width * dpr)) { plotC.width = Math.round(r.width * dpr); plotC.height = Math.round(r.height * dpr); }
-  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const S = SERIES[$("series").value];
-  const W = r.width, H = r.height, L = 40, R = 10, T = 26, B = 22;
-  pctx.fillStyle = css("--panel"); pctx.fillRect(0, 0, W, H);
-  const win = +$("window").value, now = performance.now() / 1000;
-  const y = (v) => T + (1 - (v - S.lo) / (S.hi - S.lo)) * (H - T - B);
-  const x = (t) => L + (1 - (now - t) / win) * (W - L - R);
-  pctx.font = "10.5px " + css("--mono"); pctx.textAlign = "right"; pctx.textBaseline = "middle";
-  for (let v = S.lo; v <= S.hi; v += S.step) {
-    pctx.strokeStyle = v === 0 ? "#3a3a46" : "#25252e"; pctx.lineWidth = 1;
-    pctx.beginPath(); pctx.moveTo(L, y(v)); pctx.lineTo(W - R, y(v)); pctx.stroke();
-    pctx.fillStyle = css("--muted"); pctx.fillText(v, L - 6, y(v));
-  }
-  pctx.textAlign = "center";
-  for (let s = 0; s <= win; s += win / 4) pctx.fillText(s ? `-${s}s` : "now", x(now - s), H - 9);
-  pctx.save(); pctx.beginPath(); pctx.rect(L, T, W - L - R, H - T - B); pctx.clip();
-  for (const [k, c] of S.keys) {
-    pctx.strokeStyle = css(c); pctx.lineWidth = 1.6; pctx.beginPath();
-    let prev = null;
-    for (const h of hist) {
-      if (now - h.t > win + 1) continue;
-      const v = h[k] * S.scale;
-      if (prev !== null && Math.abs(v - prev) > 180) pctx.moveTo(x(h.t), y(v)); // +-180 wrap
-      else pctx.lineTo(x(h.t), y(v));
-      prev = v;
-    }
-    pctx.stroke();
-    if (targetPose && k in targetPose) { // dashed line = what we asked for
-      pctx.setLineDash([5, 4]); pctx.lineWidth = 1; pctx.globalAlpha = 0.7;
-      pctx.beginPath(); pctx.moveTo(L, y(targetPose[k] * S.scale)); pctx.lineTo(W - R, y(targetPose[k] * S.scale)); pctx.stroke();
-      pctx.setLineDash([]); pctx.globalAlpha = 1;
-    }
-  }
-  pctx.restore();
-}
-new ResizeObserver(drawPlot).observe(plotC);
-
-// ------------------------------------------------------- raw messages ----
-function tree(v, ind = "") {
-  if (Array.isArray(v)) {
-    if (v.every((x) => typeof x !== "object" || x === null)) return "[" + v.map((x) => tree(x)).join(", ") + "]";
-    return "\n" + v.map((x, i) => `${ind}<span class="m">${i}:</span> ${tree(x, ind + "  ")}`).join("\n");
-  }
-  if (v && typeof v === "object")
-    return "\n" + Object.entries(v).map(([k, x]) => `${ind}<span class="k">${esc(k)}</span>: ${tree(x, ind + "  ")}`).join("\n");
-  if (typeof v === "number") return `<span class="n">${Number.isInteger(v) ? v : v.toFixed(5)}</span>`;
-  if (typeof v === "boolean") return `<span class="b">${v}</span>`;
-  if (v === null || v === undefined) return `<span class="m">null</span>`;
-  return `<span class="s">"${esc(v)}"</span>`;
-}
-let rawTick = 0;
-function drawRaw(s) {
-  if ($("pause").checked || ++rawTick % 3) return;
-  const topic = $("rawtopic").value;
-  let msg;
-  if (topic === "/joint_states") {
-    const t = Date.now() / 1000;
-    msg = { header: { stamp: { sec: Math.floor(t), nanosec: Math.floor((t % 1) * 1e9) }, frame_id: "" },
-      name: [...s.joint_names, "left_finger_joint", "right_finger_joint"],
-      position: s.joints ? [...s.joints.map((d) => d * Math.PI / 180), s.fingers, s.fingers] : [] };
-  } else if (topic === "/tool_pose") msg = s.pose;
-  else if (topic === "/gripper") msg = s.gripper;
-  else if (topic === "/blocks") msg = s.blocks.map((b) => ({ name: b.name, x: b.x, y: b.y, z: b.z }));
-  else if (topic === "/demo/log") msg = s.demo;
-  else msg = s.last_command;
-  $("tree").innerHTML = tree(msg).replace(/^\n/, "");
+// speech input (Chrome / Edge)
+const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (Rec) {
+  const mic = $("mic"), rec = new Rec();
+  mic.hidden = false;
+  rec.lang = navigator.language || "en-US";
+  rec.interimResults = true;
+  let listening = false;
+  rec.onresult = (e) => {
+    const t = Array.from(e.results).map((r) => r[0].transcript).join("");
+    $("input").value = t;
+    autosize();
+    if (e.results[e.results.length - 1].isFinal) sendChat(t);
+  };
+  rec.onend = () => { listening = false; mic.classList.remove("rec"); };
+  mic.onclick = () => { if (listening) rec.stop(); else { listening = true; mic.classList.add("rec"); rec.start(); } };
 }
 
-// ------------------------------------------------------------- teleop ----
+// ============================================================ teleop ====
 const FIELDS = [
   ["x", -0.6, 0.7, 0.005, "f-pos"], ["y", -0.6, 0.6, 0.005, "f-pos"], ["z", 0, 0.7, 0.005, "f-pos"],
   ["roll", -180, 180, 1, "f-rot"], ["pitch", -90, 90, 1, "f-rot"], ["yaw", -180, 180, 1, "f-rot"],
@@ -335,7 +533,7 @@ for (const [k, min, max, step, host] of FIELDS) {
 }
 inputs.speed.set(1);
 const target = () => Object.fromEntries(Object.keys(inputs).map((k) => [k, inputs[k].get()]));
-let ghost = null, ghostBad = false, last = null, synced = false;
+let ghost = null, ghostBad = false, synced = false, targetPose = null;
 const say = (el, ok, m) => { el.className = "msg" + (ok ? "" : " bad"); el.textContent = m; };
 const onResult = (el) => (res, sent) => {
   ghostBad = !res.ok;
@@ -356,61 +554,150 @@ $("sync").onclick = sync;
 const stop = async () => { ghost = null; targetPose = null; say($("tmsg"), true, (await api.stop()).message); };
 $("stop").onclick = stop;
 $("topstop").onclick = stop;
-$("home").onclick = async () => {
-  const r = await api.home();
-  onResult($("tmsg"))(r);
-  setTimeout(sync, 2500);
-};
-
-// ------------------------------------------------------------ gripper ----
-let gripTarget = 80;
-const grip = async (body) => {
-  const r = await api.gripper(body);
-  say($("tmsg"), r.ok, r.message);
-};
-$("gopen").onclick = () => { gripTarget = 80; $("gwidth").value = 80; grip({ action: "open" }); };
-$("gclose").onclick = () => { gripTarget = 0; $("gwidth").value = 0; grip({ action: "close" }); };
-$("gwidth").onchange = () => { gripTarget = +$("gwidth").value; grip({ width_mm: gripTarget }); };
-const toggleGrip = () => (gripTarget > 40 ? $("gclose") : $("gopen")).click();
-
-// ------------------------------------------------------------- blocks ----
-let blockNames = "";
-function blockYaw(b) { // twist of the cube about vertical, folded into +-45 deg
-  const [x, y, z, w] = b.q;
+$("home").onclick = async () => { onResult($("tmsg"))(await api.home()); setTimeout(sync, 2500); };
+// gripper
+$("r-force").oninput = () => ($("forcev").textContent = $("r-force").value + " N");
+$("gopen").onclick = async () => say($("tmsg"), true, (await api.gripper({ action: "open" })).message);
+$("ggrip").onclick = async () => say($("tmsg"), true, (await api.gripper({ action: "grip", force_n: +$("r-force").value })).message);
+const toggleGrip = () => ((last && last.gripper && last.gripper.mode === "grip") ? $("gopen") : $("ggrip")).click();
+// objects
+let objNames = "";
+function objYaw(o) {
+  const [x, y, z, w] = o.q;
   const yaw = Math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)) * 180 / Math.PI;
   return ((yaw + 45) % 90 + 90) % 90 - 45;
 }
-function renderBlockButtons(blocks) {
-  const names = blocks.map((b) => b.name).join(",");
-  if (names === blockNames) return;
-  blockNames = names;
-  $("blockbtns").innerHTML = blocks.length ? "" : '<span class="m">no blocks (is Gazebo running?)</span>';
-  for (const b of blocks) {
+function renderObjButtons(objs) {
+  const key = objs.map((o) => o.name + o.broken).join(",");
+  if (key === objNames) return;
+  objNames = key;
+  $("objbtns").innerHTML = objs.length ? "" : '<span class="m">no objects (is Gazebo running?)</span>';
+  for (const o of objs) {
+    const info = sceneInfo[o.name] || {};
     const btn = document.createElement("button");
-    btn.className = "btn chip";
-    btn.innerHTML = `<i style="background:rgb(${b.color.map((c) => Math.round(c * 255)).join(",")})"></i>${esc(b.name.replace("_block", ""))}`;
-    btn.title = `Go above the ${b.name}`;
+    btn.className = "btn chipbtn" + (o.broken ? " broken" : "");
+    const c = (info.color || [0.6, 0.6, 0.6]).map((v) => Math.round(v * 255)).join(",");
+    btn.innerHTML = `<i style="background:rgb(${c})"></i>${esc(o.name.replace("_block", "").replace("_", " "))}`;
+    btn.title = (info.label || o.name) + (o.broken ? " (broken)" : "") + ": go above it";
     btn.onclick = () => {
-      const cur = (last.blocks || []).find((x) => x.name === b.name);
+      const cur = (last.objects || []).find((x) => x.name === o.name);
       if (!cur) return;
-      inputs.x.set(cur.x); inputs.y.set(cur.y); inputs.z.set(0.12);
-      inputs.roll.set(0); inputs.pitch.set(0); inputs.yaw.set(blockYaw(cur));
+      inputs.x.set(cur.x); inputs.y.set(cur.y); inputs.z.set(Math.max(0.12, (info.height || 0.04) + 0.08));
+      inputs.roll.set(0); inputs.pitch.set(0); inputs.yaw.set(info.shape === "cylinder" ? 0 : objYaw(cur));
       move();
     };
-    $("blockbtns").appendChild(btn);
+    $("objbtns").appendChild(btn);
   }
 }
 $("lower").onclick = () => { inputs.z.set(0.026); move(); };
-$("lift").onclick = () => { inputs.z.set(0.14); move(); };
-$("resetblocks").onclick = async () => { const r = await api.resetBlocks(); say($("tmsg"), r.ok, r.message); };
+$("lift").onclick = () => { inputs.z.set(0.16); move(); };
+$("resetscene").onclick = async () => { const r = await api.resetBlocks(); say($("tmsg"), r.ok, r.message); };
 $("demo").onclick = async () => {
   const running = last && last.demo && last.demo.running;
   const r = await api.demo(running ? "stop" : "start");
   say($("tmsg"), r.ok, r.message);
-  if (r.ok && !running) $("rawtopic").value = "/demo/log";
 };
 
-// ------------------------------------------------------------ publish ----
+// ============================================================== tabs ====
+document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("[data-tab]").forEach((x) => x.classList.toggle("on", x === b));
+  for (const t of ["plot", "raw", "publish"]) $("tab-" + t).hidden = t !== b.dataset.tab;
+  if (b.dataset.tab === "plot") drawPlot();
+}));
+
+// plot
+const hist = [];
+const plotC = $("cplot"), pctx = plotC.getContext("2d");
+const SERIES = {
+  flex: { keys: [["fl", "--c4", "left pad"], ["fr", "--c2", "right pad"]], lo: 0, hi: 20, step: 5, scale: 1, target: "ft" },
+  rpy: { keys: [["roll", "--c1"], ["pitch", "--c2"], ["yaw", "--c3"]], lo: -180, hi: 180, step: 90, scale: 1 },
+  xyz: { keys: [["x", "--c1"], ["y", "--c2"], ["z", "--c3"]], lo: -60, hi: 80, step: 20, scale: 100 },
+};
+function drawLegend() {
+  $("legend").innerHTML = SERIES[$("series").value].keys.map(([k, c, l]) => `<span><i style="background:var(${c})"></i>${l || k}</span>`).join("");
+}
+$("series").onchange = () => { drawLegend(); drawPlot(); };
+drawLegend();
+function drawPlot() {
+  if ($("tab-plot").hidden) return;
+  const dpr = devicePixelRatio || 1, r = plotC.getBoundingClientRect();
+  if (!r.width) return;
+  if (plotC.width !== Math.round(r.width * dpr)) { plotC.width = Math.round(r.width * dpr); plotC.height = Math.round(r.height * dpr); }
+  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const S = SERIES[$("series").value];
+  const W = r.width, H = r.height, L = 40, R = 10, T = 28, B = 22;
+  pctx.fillStyle = css("--panel"); pctx.fillRect(0, 0, W, H);
+  const win = +$("window").value, now = performance.now() / 1000;
+  const y = (v) => T + (1 - (v - S.lo) / (S.hi - S.lo)) * (H - T - B);
+  const x = (t) => L + (1 - (now - t) / win) * (W - L - R);
+  pctx.font = "10.5px " + css("--mono"); pctx.textAlign = "right"; pctx.textBaseline = "middle";
+  for (let v = S.lo; v <= S.hi; v += S.step) {
+    pctx.strokeStyle = v === 0 ? "#3a3a46" : "#25252e"; pctx.lineWidth = 1;
+    pctx.beginPath(); pctx.moveTo(L, y(v)); pctx.lineTo(W - R, y(v)); pctx.stroke();
+    pctx.fillStyle = css("--muted"); pctx.fillText(v, L - 6, y(v));
+  }
+  pctx.textAlign = "center";
+  for (let s = 0; s <= win; s += win / 4) pctx.fillText(s ? `-${s}s` : "now", x(now - s), H - 9);
+  pctx.save(); pctx.beginPath(); pctx.rect(L, T, W - L - R, H - T - B); pctx.clip();
+  if (S.target) { // dashed: the force the controller is holding
+    pctx.strokeStyle = css("--muted"); pctx.setLineDash([5, 4]); pctx.lineWidth = 1; pctx.beginPath();
+    let started = false;
+    for (const h of hist) { if (now - h.t > win + 1) continue; const p = [x(h.t), y(h[S.target] || 0)]; started ? pctx.lineTo(...p) : pctx.moveTo(...p); started = true; }
+    pctx.stroke(); pctx.setLineDash([]);
+  }
+  for (const [k, c] of S.keys) {
+    pctx.strokeStyle = css(c); pctx.lineWidth = 1.6; pctx.beginPath();
+    let prev = null;
+    for (const h of hist) {
+      if (now - h.t > win + 1) continue;
+      const v = h[k] * S.scale;
+      if (prev !== null && Math.abs(v - prev) > 180) pctx.moveTo(x(h.t), y(v));
+      else pctx.lineTo(x(h.t), y(v));
+      prev = v;
+    }
+    pctx.stroke();
+    if (targetPose && k in targetPose) {
+      pctx.setLineDash([5, 4]); pctx.lineWidth = 1; pctx.globalAlpha = 0.7;
+      pctx.beginPath(); pctx.moveTo(L, y(targetPose[k] * S.scale)); pctx.lineTo(W - R, y(targetPose[k] * S.scale)); pctx.stroke();
+      pctx.setLineDash([]); pctx.globalAlpha = 1;
+    }
+  }
+  pctx.restore();
+}
+new ResizeObserver(drawPlot).observe(plotC);
+
+// raw messages
+function tree(v, ind = "") {
+  if (Array.isArray(v)) {
+    if (v.every((x) => typeof x !== "object" || x === null)) return "[" + v.map((x) => tree(x)).join(", ") + "]";
+    return "\n" + v.map((x, i) => `${ind}<span class="m">${i}:</span> ${tree(x, ind + "  ")}`).join("\n");
+  }
+  if (v && typeof v === "object")
+    return "\n" + Object.entries(v).map(([k, x]) => `${ind}<span class="k">${esc(k)}</span>: ${tree(x, ind + "  ")}`).join("\n");
+  if (typeof v === "number") return `<span class="n">${Number.isInteger(v) ? v : v.toFixed(5)}</span>`;
+  if (typeof v === "boolean") return `<span class="b">${v}</span>`;
+  if (v === null || v === undefined) return `<span class="m">null</span>`;
+  return `<span class="s">"${esc(v)}"</span>`;
+}
+let rawTick = 0;
+function drawRaw(s) {
+  if ($("tab-raw").hidden || $("pause").checked || ++rawTick % 3) return;
+  const topic = $("rawtopic").value;
+  let msg;
+  if (topic === "/joint_states") {
+    const t = Date.now() / 1000;
+    msg = { header: { stamp: { sec: Math.floor(t), nanosec: Math.floor((t % 1) * 1e9) } },
+      name: [...s.joint_names, "left_finger_joint", "right_finger_joint"],
+      position: s.joints ? [...s.joints.map((d) => d * Math.PI / 180), s.fingers, s.fingers] : [] };
+  } else if (topic === "/tool_pose") msg = s.pose;
+  else if (topic === "/gripper/state") msg = s.gripper;
+  else if (topic === "/objects") msg = s.objects.map((o) => ({ name: o.name, x: o.x, y: o.y, z: o.z, broken: o.broken }));
+  else if (topic === "/demo/log") msg = s.demo;
+  else msg = s.last_command;
+  $("tree").innerHTML = tree(msg).replace(/^\n/, "");
+}
+
+// publish
 function fillJSON() {
   const p = last && last.pose, kind = $("ptopic").value;
   let body;
@@ -418,12 +705,12 @@ function fillJSON() {
     body = { x: +(p ? p.x : 0.35).toFixed(3), y: +(p ? p.y : 0).toFixed(3), z: +(p ? p.z : 0.25).toFixed(3),
              roll: Math.round(p ? p.roll : 0), pitch: Math.round(p ? p.pitch : 0), yaw: Math.round(p ? p.yaw : 0), speed: 1 };
   else if (kind === "joints") body = { positions: last && last.joints ? last.joints.map((v) => Math.round(v)) : [0, 0, 0, 0, 0, 0], speed: 1 };
-  else body = { action: "close" };
+  else body = { action: "grip", force_n: 4 };
   $("json").value = JSON.stringify(body, null, 2);
 }
 $("ptopic").onchange = fillJSON;
 $("fill").onclick = fillJSON;
-$("send").onclick = async () => {
+$("send2").onclick = async () => {
   let body;
   try { body = JSON.parse($("json").value); } catch (e) { return say($("pmsg"), false, "invalid JSON: " + e.message); }
   const kind = $("ptopic").value;
@@ -431,15 +718,14 @@ $("send").onclick = async () => {
   onResult($("pmsg"))(res, kind === "pose" ? body : null);
 };
 
-// ------------------------------------------------------------- layout ----
-// Drag the gaps between panels to resize; sizes are kept in localStorage.
-const LAYOUT_KEY = "armstudio.layout.v1";
-const DEFAULT_LAYOUT = { cols: [1.35, 1, 0.85], rows: [1.15, 1] };
+// ============================================================ layout ====
+const LAYOUT_KEY = "armstudio.layout.v2";
+const DEFAULT_LAYOUT = { cols: [1.2, 1.1, 0.9], rows: [1.25, 1] };
 let layout = (() => {
   try {
     const l = JSON.parse(localStorage.getItem(LAYOUT_KEY));
     if (l && l.cols.length === 3 && l.rows.length === 2) return l;
-  } catch (e) { /* ignore bad saved layout */ }
+  } catch (e) { /* ignore */ }
   return structuredClone(DEFAULT_LAYOUT);
 })();
 const grid = $("grid"), main = $("main");
@@ -452,9 +738,10 @@ function gutterEl(kind) {
   return d;
 }
 const gutters = [
-  { el: gutterEl("v"), axis: "cols", i: 0, a: "view", b: "plot" },
-  { el: gutterEl("v"), axis: "cols", i: 1, a: "plot", b: "teleop" },
-  { el: gutterEl("h"), axis: "rows", i: 0, a: "plot", b: "raw" },
+  { el: gutterEl("v"), axis: "cols", i: 0, a: "view", b: "chat" },
+  { el: gutterEl("v"), axis: "cols", i: 1, a: "chat", b: "teleop" },
+  { el: gutterEl("h"), axis: "rows", i: 0, a: "view", b: "camera" },
+  { el: gutterEl("h"), axis: "rows", i: 0, a: "teleop", b: "tabs" },
 ];
 function applyLayout() {
   grid.style.gridTemplateColumns = layout.cols.map((f) => `minmax(0, ${f}fr)`).join(" ");
@@ -464,10 +751,11 @@ function applyLayout() {
 function placeGutters() {
   const m = main.getBoundingClientRect(), r = (id) => $(id).getBoundingClientRect();
   const put = (el, left, top, w, h) => Object.assign(el.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
-  const view = r("view"), plot = r("plot"), raw = r("raw"), teleop = r("teleop");
-  put(gutters[0].el, (view.right + plot.left) / 2 - 4 - m.left, view.top - m.top, 8, view.height);
-  put(gutters[1].el, (plot.right + teleop.left) / 2 - 4 - m.left, view.top - m.top, 8, view.height);
-  put(gutters[2].el, plot.left - m.left, (plot.bottom + raw.top) / 2 - 4 - m.top, teleop.right - plot.left, 8);
+  const view = r("view"), cam = r("camera"), chat = r("chat"), tel = r("teleop"), tabs = r("tabs");
+  put(gutters[0].el, (view.right + chat.left) / 2 - 4 - m.left, chat.top - m.top, 8, chat.height);
+  put(gutters[1].el, (chat.right + tel.left) / 2 - 4 - m.left, chat.top - m.top, 8, chat.height);
+  put(gutters[2].el, view.left - m.left, (view.bottom + cam.top) / 2 - 4 - m.top, view.width, 8);
+  put(gutters[3].el, tel.left - m.left, (tel.bottom + tabs.top) / 2 - 4 - m.top, tel.width, 8);
 }
 for (const g of gutters) {
   g.el.addEventListener("pointerdown", (e) => {
@@ -479,7 +767,7 @@ for (const g of gutters) {
     const ra = $(g.a).getBoundingClientRect(), rb = $(g.b).getBoundingClientRect();
     const sizeA = horiz ? ra.width : ra.height, total = sizeA + (horiz ? rb.width : rb.height);
     const start = horiz ? e.clientX : e.clientY;
-    const arr = layout[g.axis], sumF = arr[g.i] + arr[g.i + 1], MIN = 160;
+    const arr = layout[g.axis], sumF = arr[g.i] + arr[g.i + 1], MIN = 140;
     const moveG = (ev) => {
       const a = Math.max(MIN, Math.min(total - MIN, sizeA + (horiz ? ev.clientX : ev.clientY) - start));
       arr[g.i] = (sumF * a) / total;
@@ -498,14 +786,10 @@ for (const g of gutters) {
   });
 }
 new ResizeObserver(placeGutters).observe(grid);
-$("resetlayout").onclick = () => {
-  layout = structuredClone(DEFAULT_LAYOUT);
-  localStorage.removeItem(LAYOUT_KEY);
-  applyLayout();
-};
+$("resetlayout").onclick = () => { layout = structuredClone(DEFAULT_LAYOUT); localStorage.removeItem(LAYOUT_KEY); applyLayout(); };
 applyLayout();
 
-// ------------------------------------------------------------- topics ----
+// ============================================================ topics ====
 let topicList = null, topicsTimer = null;
 function renderTopics() {
   if (!topicList) { $("topics").innerHTML = '<div class="trow m">web_control not reachable</div>'; return; }
@@ -531,15 +815,15 @@ $("topicsbtn").onclick = () => toggleDrawer($("drawer").hidden);
 $("closedrawer").onclick = () => toggleDrawer(false);
 $("tfilter").oninput = renderTopics;
 
-// ----------------------------------------------------------- keyboard ----
+// ========================================================== keyboard ====
 const KEYS = {
   w: ["x", 0.01], s: ["x", -0.01], a: ["y", 0.01], d: ["y", -0.01], r: ["z", 0.01], f: ["z", -0.01],
   j: ["roll", 5], l: ["roll", -5], i: ["pitch", 5], k: ["pitch", -5], u: ["yaw", 5], o: ["yaw", -5],
 };
 let keyFlash = null;
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("textarea, select, input[type=number], input:not([type])") || e.ctrlKey || e.metaKey || e.altKey) return;
-  if (e.key === "Escape") { if (!$("drawer").hidden) toggleDrawer(false); else stop(); return; }
+  if (e.key === "Escape") { if (!$("lightbox").hidden) $("lightbox").hidden = true; else if (!$("drawer").hidden) toggleDrawer(false); else { stop(); api.chatStop(); } return; }
+  if (e.target.closest("textarea, select, input[type=number], input[type=password], input:not([type])") || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key === " ") { e.preventDefault(); if (!e.repeat) toggleGrip(); return; }
   if (e.key.toLowerCase() === "h") { $("home").click(); return; }
   const k = KEYS[e.key.toLowerCase()];
@@ -553,7 +837,7 @@ document.addEventListener("keydown", (e) => {
   keyFlash = setTimeout(() => $("keys").classList.remove("armed"), 250);
 });
 
-// --------------------------------------------------------------- loop ----
+// ============================================================== loop ====
 setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString([], { hour12: false })), 500);
 poll((s) => {
   last = s;
@@ -562,26 +846,29 @@ poll((s) => {
   $("src").textContent = !s ? "http://localhost:8080 · disconnected" : on ? "http://localhost:8080 · web_control" : "http://localhost:8080 · no /joint_states";
   if (!s || !s.joints) return;
   if (!synced) { sync(); fillJSON(); }
-  const p = s.pose, g = s.gripper;
-  hist.push({ t: performance.now() / 1000, ...p });
+  const p = s.pose, g = s.gripper || {};
+  const f = g.force_n || [0, 0];
+  hist.push({ t: performance.now() / 1000, ...p, fl: f[0], fr: f[1], ft: g.target_force_n || 0 });
   while (hist.length && performance.now() / 1000 - hist[0].t > 62) hist.shift();
   if (ghost && !ghostBad && ghost.every((v, i) => Math.abs(v - s.joints[i]) < 1.5)) ghost = null;
   if (viewer) viewer.set({
     joints: jointMap(s.joint_names, s.joints, s.fingers),
-    ghost: ghost ? jointMap(s.joint_names, ghost) : null, ghostBad, blocks: s.blocks,
+    ghost: ghost ? jointMap(s.joint_names, ghost) : null, ghostBad, objects: s.objects || [],
   });
-  if (g) {
-    $("gstate").textContent = `${fmt(g.width_mm, 0)} mm` + (g.holding ? " · holding" : "");
-    $("gstate").classList.toggle("hold", g.holding);
-  }
-  renderBlockButtons(s.blocks || []);
-  $("demo").textContent = s.demo.running ? "Stop demo" : "Run pick & place demo";
+  $("fl").style.width = Math.min(100, f[0] / 20 * 100) + "%"; $("flv").textContent = fmt(f[0]) + " N";
+  $("fr").style.width = Math.min(100, f[1] / 20 * 100) + "%"; $("frv").textContent = fmt(f[1]) + " N";
+  const holdTxt = g.holding ? `holding${g.grasped ? " " + g.grasped.replace("_", " ") : ""}${g.object_width_mm ? ` (${fmt(g.object_width_mm, 0)} mm wide)` : ""}` : g.missed ? "closed on nothing" : (g.mode || "--");
+  $("gstate").textContent = `${fmt(g.width_mm, 0)} mm · ${holdTxt}`;
+  $("gstate").classList.toggle("hold", !!g.holding);
+  renderObjButtons(s.objects || []);
+  $("demo").textContent = s.demo.running ? "Stop demo" : "Blocks demo";
+  const broken = (s.objects || []).filter((o) => o.broken).map((o) => o.name);
   $("poseov").innerHTML =
     `<b>x </b>${fmt(p.x * 100).padStart(7)} cm   <b>roll  </b>${fmt(p.roll).padStart(7)}°\n` +
     `<b>y </b>${fmt(p.y * 100).padStart(7)} cm   <b>pitch </b>${fmt(p.pitch).padStart(7)}°\n` +
     `<b>z </b>${fmt(p.z * 100).padStart(7)} cm   <b>yaw   </b>${fmt(p.yaw).padStart(7)}°\n` +
-    `<b>gripper </b>${g ? fmt(g.width_mm, 0) + " mm" + (g.holding ? "  holding" : "") : "--"}` +
-    (s.demo.running ? `\n<b>demo </b>${esc((s.demo.log.slice(-1)[0] || "starting...").slice(0, 44))}` : "");
+    `<b>flex </b>${fmt(f[0])} / ${fmt(f[1])} N  ${g.holding ? "holding" : ""}` +
+    (broken.length ? `\n<b>broken </b>${esc(broken.join(", "))}` : "");
   drawPlot();
   drawRaw(s);
 });

@@ -94,6 +94,7 @@ class GripController(Node):
                 width_mm = float(cmd.get("width_mm", 2000 * GRIPPER_OPEN))
                 self.target = min(max(width_mm / 2000, 0.0), GRIPPER_OPEN)
                 self.mode = "open"
+                self.object_width = None
             elif action == "grip":
                 self.target_force = min(max(float(cmd.get("force_n", 5.0)), 0.5), MAX_FORCE)
                 self.mode = "grip"
@@ -112,6 +113,8 @@ class GripController(Node):
         return self.force[f] > self.get_parameter("contact_threshold").value
 
     def _control(self):
+        if not rclpy.ok():  # shutting down
+            return
         kp = self.get_parameter("kp").value
         kd = self.get_parameter("kd").value
         effort = [0.0, 0.0]
@@ -161,6 +164,9 @@ def main():
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
+    except Exception:  # a timer firing while ROS shuts down; only a real error if ROS is still up
+        if rclpy.ok():
+            raise
     finally:
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         node.destroy_node()
