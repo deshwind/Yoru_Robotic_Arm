@@ -13,8 +13,12 @@ The loop (one "turn" of the chat):
     2. if Claude asks for tools, run them on the robot, send the results back
     3. repeat until Claude answers without asking for a tool
 
-Needs an Anthropic API key: ANTHROPIC_API_KEY in the environment, or pasted
-into Yoru Arm's chat panel (kept in memory only).
+Needs an Anthropic API key, from (first match wins):
+  1. ANTHROPIC_API_KEY in the environment
+  2. ~/.config/yoru_arm/anthropic_api_key, written when you paste a key into
+     Yoru Arm's chat panel with "Remember on this computer" ticked
+     (only your user can read it; it is outside the project, so never on GitHub)
+  3. a key pasted without "remember" (kept in memory until the next restart)
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ import anthropic
 from arm_control.skills import Cancelled, RobotSkills
 
 MODEL = "claude-opus-5-5"
+KEY_FILE = os.path.expanduser("~/.config/yoru_arm/anthropic_api_key")
 
 SYSTEM_PROMPT = """You are Yoru Arm's assistant: you control a real-time simulated robot arm through tools. You're chatting with its owner in a small chat panel, so keep replies short and friendly (a sentence or two, plain language, no headings).
 
@@ -137,13 +142,48 @@ class ArmAgent:
         self.messages: list = []
         self.busy = False
         self._stop = threading.Event()
-        self._api_key = os.environ.get("ANTHROPIC_API_KEY") or None
         self._client: Optional[anthropic.Anthropic] = None
+        self._api_key, self.key_source = None, None
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            self._api_key, self.key_source = os.environ["ANTHROPIC_API_KEY"], "environment"
+        else:
+            saved = self._read_saved_key()
+            if saved:
+                self._api_key, self.key_source = saved, "saved"
 
     # ------------------------------------------------------------- setup
-    def set_api_key(self, key: str):
+    @staticmethod
+    def _read_saved_key() -> Optional[str]:
+        try:
+            with open(KEY_FILE) as f:
+                return f.read().strip() or None
+        except OSError:
+            return None
+
+    def set_api_key(self, key: str, remember: bool = False):
+        """Use this key now; with remember=True also save it for next time (readable only by you)."""
         self._api_key = key.strip() or None
         self._client = None
+        self.key_source = "session"
+        if remember and self._api_key:
+            os.makedirs(os.path.dirname(KEY_FILE), mode=0o700, exist_ok=True)
+            fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w") as f:
+                f.write(self._api_key + "\n")
+            os.chmod(KEY_FILE, 0o600)  # in case the file already existed with looser permissions
+            self.key_source = "saved"
+
+    def forget_api_key(self):
+        """Delete the saved key and stop using it (an ANTHROPIC_API_KEY variable still applies)."""
+        try:
+            os.remove(KEY_FILE)
+        except FileNotFoundError:
+            pass
+        self._client = None
+        if os.environ.get("ANTHROPIC_API_KEY"):
+            self._api_key, self.key_source = os.environ["ANTHROPIC_API_KEY"], "environment"
+        else:
+            self._api_key, self.key_source = None, None
 
     def has_credentials(self) -> bool:
         return bool(self._api_key or os.environ.get("ANTHROPIC_AUTH_TOKEN")
@@ -151,7 +191,11 @@ class ArmAgent:
 
     def client(self) -> anthropic.Anthropic:
         if self._client is None:
-            self._client = anthropic.Anthropic(api_key=self._api_key) if self._api_key else anthropic.Anthropic()
+            # Ask for gzip only: Ubuntu 22.04's system `brotli` (1.0.9) is too old for the SDK's
+            # HTTP layer, and a brotli-compressed reply would crash while being read.
+            headers = {"Accept-Encoding": "gzip, deflate"}
+            self._client = (anthropic.Anthropic(api_key=self._api_key, default_headers=headers) if self._api_key
+                            else anthropic.Anthropic(default_headers=headers))
         return self._client
 
     def reset(self):
@@ -215,7 +259,12 @@ class ArmAgent:
             self.emit({"type": "error", "text": "Can't reach the Anthropic API. Check the internet connection."})
             del self.messages[before:]
         except anthropic.APIStatusError as e:
-            self.emit({"type": "error", "text": f"API error {e.status_code}: {e.message}"})
+            if "credit balance" in str(e.message).lower():
+                text = ("Your Anthropic account has no credit yet, so I can't think. Add some at "
+                        "console.anthropic.com > Settings > Billing (a few dollars lasts a long time), then ask again.")
+            else:
+                text = f"API error {e.status_code}: {e.message}"
+            self.emit({"type": "error", "text": text})
             del self.messages[before:]
         except anthropic.AnthropicError as e:
             self.emit({"type": "error", "text": str(e)})

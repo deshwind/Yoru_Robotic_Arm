@@ -57,13 +57,13 @@ ros2 run arm_control draw_circle
 
 ## AI chat
 
-Open **http://localhost:8080**, click the key icon in the **Assistant** panel and paste an
-Anthropic API key (kept in memory only), or start the simulation with it set:
+Get a key at **console.anthropic.com** (API Keys > Create Key) and add a little credit
+(Settings > Billing); the assistant can't answer until the account has credit.
 
-```bash
-export ANTHROPIC_API_KEY=sk-ant-...
-ros2 launch arm_bringup gazebo.launch.py
-```
+Open **http://localhost:8080**, click the key icon in the **Assistant** panel, paste the key and
+keep **Remember on this computer** ticked. It's saved in `~/.config/yoru_arm/anthropic_api_key`
+(readable only by you, outside the project, so it never goes to GitHub) and loaded every time.
+**Forget key** deletes it. An `ANTHROPIC_API_KEY` environment variable, if set, takes priority.
 
 Then just type (or speak, in Chrome/Edge): *"What's on the table?"*, *"Put the egg in the
 tray, gently"*, *"Put all the wooden blocks in the tray"*. The assistant uses these tools:

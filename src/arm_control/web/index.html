@@ -293,8 +293,13 @@
       <div class="pb"><div class="chat">
         <div class="keybox" id="keybox" hidden>
           <b>Connect the assistant</b>
-          <small>Paste an Anthropic API key (from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>). It's kept in memory only; to keep it, start the simulation with <code>ANTHROPIC_API_KEY</code> set.</small>
-          <div class="row"><input id="keyin" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave">Use key</button></div>
+          <div id="keysaved" hidden><small><span style="color:var(--ok)">&#10003;</span> <span id="keysrc">A key is saved on this computer.</span></small>
+            <div class="row" style="margin-top:6px"><button class="btn" id="keyforget" title="Delete the saved key from this computer">Forget key</button><button class="btn" id="keychange">Use a different key</button></div></div>
+          <div id="keyform">
+            <small>Paste an Anthropic API key from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> (API Keys &rarr; Create Key). It starts with <code>sk-ant-</code>.</small>
+            <div class="row" style="margin-top:6px"><input id="keyin" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave">Use key</button></div>
+            <label class="chk" style="margin-top:6px" title="Saved in ~/.config/yoru_arm on this computer, readable only by you. Never uploaded to GitHub."><input type="checkbox" id="keyremember" checked> Remember on this computer</label>
+          </div>
           <small id="keymsg"></small>
         </div>
         <div class="msgs" id="msgs" aria-live="polite">
@@ -388,7 +393,7 @@
   <p>Three quick checks and you're ready. This updates by itself.</p>
   <div class="check" id="ck-sim"><span class="st">1</span><div><b>Simulator running</b><small id="ck-sim-t">Start it in a terminal: <code>ros2 launch arm_bringup gazebo.launch.py</code></small></div></div>
   <div class="check" id="ck-cam"><span class="st">2</span><div><b>Camera working</b><small id="ck-cam-t">The wrist camera picture appears once the simulator is up.</small></div></div>
-  <div class="check" id="ck-ai"><span class="st">3</span><div><b>Assistant connected</b><small id="ck-ai-t">Paste your Anthropic API key so you can give orders in plain words.</small>
+  <div class="check" id="ck-ai"><span class="st">3</span><div><b>Assistant connected</b><small id="ck-ai-t">Paste your Anthropic API key (from <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a>) so you can give orders in plain words. It's remembered on this computer, so you only do this once.</small>
     <div class="row" id="ck-ai-row"><input id="keyin2" type="password" placeholder="sk-ant-..." autocomplete="off" aria-label="Anthropic API key"><button class="btn primary" id="keysave2">Use key</button></div></div></div>
   <div class="btns" style="justify-content:space-between">
     <small class="m">Reopen this any time with the ? button.</small>
@@ -728,6 +733,7 @@ async function chatPoll() {
       chatAfter = r.last ?? chatAfter;
       replaying = false; // only speak replies that arrive after the page opened
       chatInfo = r;
+      showKeyState(r);
       $("model").textContent = r.model || "AI";
       if (!r.available) { $("keybox").hidden = false; $("keymsg").textContent = r.unavailable_reason; }
       else if (!r.has_key && $("keybox").dataset.dismissed !== "1" && $("setup").hidden) $("keybox").hidden = false;
@@ -757,13 +763,30 @@ $("input").addEventListener("keydown", (e) => {
 });
 $("newchat").onclick = async () => { const r = await api.chatReset(); if (!r.ok) addBubble("err", esc(r.message)); else { renderChips(); $("chips").hidden = false; } };
 $("keybtn").onclick = () => { const k = $("keybox"); k.hidden = !k.hidden; k.dataset.dismissed = k.hidden ? "1" : "0"; if (!k.hidden) $("keyin").focus(); };
-async function saveKey(input, out) {
-  const r = await api.chatKey(input.value);
+async function saveKey(input, out, remember = true) {
+  const r = await api.chatKey(input.value, remember);
   out.textContent = r.message;
-  if (r.ok) { input.value = ""; toast("ok", "Assistant connected"); setTimeout(() => { $("keybox").hidden = true; $("keybox").dataset.dismissed = "1"; }, 900); }
+  if (r.ok) { input.value = ""; keyChanging = false; toast("ok", "Assistant connected"); setTimeout(() => { $("keybox").hidden = true; $("keybox").dataset.dismissed = "1"; }, 1500); }
   return r.ok;
 }
-$("keysave").onclick = () => saveKey($("keyin"), $("keymsg"));
+$("keysave").onclick = () => saveKey($("keyin"), $("keymsg"), $("keyremember").checked);
+$("keyin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("keysave").click(); });
+$("keyforget").onclick = async () => {
+  if (!confirm("Delete the saved API key from this computer?")) return;
+  const r = await api.chatForgetKey();
+  $("keymsg").textContent = r.message;
+  keyChanging = false;
+};
+let keyChanging = false;
+$("keychange").onclick = () => { keyChanging = true; $("keyin").focus(); };
+function showKeyState(r) {
+  const has = !!r.has_key;
+  $("keysaved").hidden = !has || keyChanging;
+  $("keyform").hidden = has && !keyChanging;
+  $("keysrc").textContent = r.key_source === "environment" ? "Using the ANTHROPIC_API_KEY variable."
+    : r.key_source === "saved" ? "A key is saved on this computer." : "A key is in use until Yoru Arm restarts (not saved).";
+  $("keyforget").hidden = r.key_source !== "saved";
+}
 // speech input (Chrome / Edge)
 const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
 if (Rec) {

@@ -32,7 +32,9 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     GET  /api/chat?after=N  chat events after number N, plus busy / key status
     POST /api/chat/stop     stop the AI and the arm
     POST /api/chat/reset    start a new conversation
-    POST /api/chat/key      {"key": "sk-ant-..."}  use this API key (kept in memory only)
+    POST /api/chat/key      {"key": "sk-ant-...", "remember": true}  use this API key (remember = save
+                            it in ~/.config/yoru_arm, readable only by you, never in the repo)
+    POST /api/chat/key/forget   delete the saved key
 
   One-click actions and history (used by click-to-pick and notifications):
     POST /api/inspect       {"u": 320, "v": 240, "view": "live"|"look"}  what object is at that camera pixel
@@ -650,6 +652,7 @@ class WebControlNode(Node):
             "unavailable_reason": None if self.agent else f"the anthropic package is missing ({_AGENT_IMPORT_ERROR}); run: pip3 install --user anthropic",
             "busy": bool(self.agent and self.agent.busy),
             "has_key": bool(self.agent and self.agent.has_credentials()),
+            "key_source": self.agent.key_source if self.agent else None,
             "model": MODEL,
         }
 
@@ -694,8 +697,21 @@ class WebControlNode(Node):
         key = str(body.get("key", "")).strip()
         if not key.startswith("sk-ant-"):
             return 400, {"ok": False, "message": "that doesn't look like an Anthropic API key (sk-ant-...)"}
-        self.agent.set_api_key(key)
-        return 200, {"ok": True, "message": "API key set for this session (not saved to disk)"}
+        remember = bool(body.get("remember", True))
+        try:
+            self.agent.set_api_key(key, remember=remember)
+        except OSError as e:
+            self.agent.set_api_key(key, remember=False)
+            return 200, {"ok": True, "message": f"Key in use, but couldn't save it ({e}); paste it again after a restart"}
+        return 200, {"ok": True, "message": "Key saved on this computer. You won't need to paste it again."
+                     if remember else "Key in use until Yoru Arm restarts (not saved)."}
+
+    def api_chat_key_forget(self, _body):
+        if not self.agent:
+            return 503, {"ok": False, "message": "AI chat unavailable"}
+        self.agent.forget_api_key()
+        left = " (the ANTHROPIC_API_KEY variable is still set)" if self.agent.key_source == "environment" else ""
+        return 200, {"ok": True, "message": "Saved key deleted" + left}
 
 
 def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
@@ -708,6 +724,7 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/reset_blocks": node.api_reset_blocks, "/api/demo": node.api_demo,
         "/api/chat": node.api_chat_post, "/api/chat/stop": node.api_chat_stop,
         "/api/chat/reset": node.api_chat_reset, "/api/chat/key": node.api_chat_key,
+        "/api/chat/key/forget": node.api_chat_key_forget,
         "/api/inspect": node.api_inspect, "/api/skill": node.api_skill,
         "/api/estop/release": node.api_estop_release,
     }
