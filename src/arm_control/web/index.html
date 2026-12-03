@@ -3,30 +3,465 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arm web control</title>
+<title>Arm Studio</title>
 <style>
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #1a1a20; color: #e6e6ea; font: 15px/1.5 system-ui, sans-serif; }
-  main { max-width: 760px; padding: 24px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  p { color: #9a9aa6; margin: 0 0 22px; }
-  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  a { display: block; text-decoration: none; color: inherit; border-radius: 12px; padding: 18px; border: 1px solid #2e2e38; background: #22222a; transition: border-color .15s, transform .15s; }
-  a:hover { border-color: #9b87f5; transform: translateY(-2px); }
-  a h2 { margin: 0 0 6px; font-size: 16px; }
-  a span { font-size: 13px; color: #9a9aa6; }
-  .sw { height: 70px; border-radius: 8px; margin-bottom: 12px; }
-  .a .sw { background: radial-gradient(circle at 22% 55%, #e0662b 0 9px, transparent 10px), radial-gradient(circle at 50% 55%, #e0662b 0 9px, transparent 10px), radial-gradient(circle at 78% 55%, #e0662b 0 9px, transparent 10px), #f4f1ea; }
-  .b .sw { background: linear-gradient(90deg, #17171d 0 49%, #0f0f13 49% 50%, #17171d 50% 74%, #0f0f13 74% 75%, #17171d 75%); border-top: 6px solid #1f1f27; box-shadow: inset 0 -3px #9b87f5; }
+  :root {
+    --app: #0f0f13; --panel: #17171d; --head: #1f1f27; --line: #2a2a34; --input: #24242d;
+    --text: #e2e2e6; --muted: #8c8c99; --accent: #9b87f5; --accent-2: #7c66e8;
+    --ok: #4fd1a5; --warn: #f6c453; --bad: #f2667a;
+    --c1: #4e98e2; --c2: #f5774d; --c3: #f7df71; --c4: #5cd6a9; --c5: #c792ea;
+    --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: var(--app); color: var(--text); font: 12.5px/1.4 Inter, system-ui, -apple-system, "Segoe UI", sans-serif; display: grid; grid-template-rows: 44px 1fr; }
+  /* top bar */
+  .top { display: flex; align-items: center; gap: 10px; padding: 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
+  .logo { width: 26px; height: 26px; border-radius: 6px; background: linear-gradient(135deg, var(--accent), #5b45d6); display: grid; place-items: center; }
+  .logo svg { width: 15px; }
+  .crumb { display: flex; align-items: center; gap: 6px; padding: 5px 9px; border-radius: 6px; color: var(--text); }
+  .crumb:hover { background: var(--input); }
+  .crumb .dim { color: var(--muted); }
+  .src { margin: 0 auto; display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 6px; background: var(--input); font-family: var(--mono); font-size: 12px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bad); box-shadow: 0 0 0 3px #f2667a22; }
+  .dot.on { background: var(--ok); box-shadow: 0 0 0 3px #4fd1a522; }
+  .clock { font-family: var(--mono); color: var(--muted); }
+  .ibtn { background: none; border: 0; color: var(--muted); width: 28px; height: 28px; border-radius: 6px; display: grid; place-items: center; cursor: pointer; }
+  .ibtn:hover { background: var(--input); color: var(--text); }
+  .ibtn svg { width: 16px; height: 16px; }
+  /* body */
+  .body { display: grid; grid-template-columns: 44px 1fr; min-height: 0; }
+  .rail { background: var(--head); border-right: 1px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; }
+  .rail .ibtn.active { color: var(--accent); background: #9b87f51a; }
+  .grid { display: grid; gap: 4px; padding: 4px; min-height: 0;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr) minmax(300px, 0.85fr);
+    grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr);
+    grid-template-areas: "view plot teleop" "view raw publish"; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .panel:focus-within { border-color: #9b87f566; }
+  .ph { height: 30px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 4px 0 10px; background: var(--head); border-bottom: 1px solid var(--line); }
+  .ph .title { font-weight: 600; }
+  .ph .topic { font-family: var(--mono); font-size: 11.5px; color: var(--muted); background: var(--input); padding: 2px 7px; border-radius: 4px; border: 0; }
+  .ph .sp { flex: 1; }
+  .pb { flex: 1; min-height: 0; position: relative; }
+  #view { grid-area: view; } #plot { grid-area: plot; } #raw { grid-area: raw; } #teleop { grid-area: teleop; } #publish { grid-area: publish; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #view canvas { cursor: grab; }
+  .overlay { position: absolute; left: 8px; top: 8px; display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); font-size: 11.5px; background: #0f0f13cc; padding: 6px 9px; border-radius: 4px; border: 1px solid var(--line); pointer-events: none; }
+  .overlay span b { color: var(--muted); font-weight: 400; display: inline-block; width: 52px; }
+  .legend { position: absolute; top: 6px; left: 46px; display: flex; gap: 12px; font-size: 11.5px; pointer-events: none; }
+  .legend i { display: inline-block; width: 10px; height: 2px; vertical-align: middle; margin-right: 5px; }
+  /* raw messages */
+  .tree { position: absolute; inset: 0; overflow: auto; padding: 8px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.6; white-space: pre; }
+  .k { color: #9ecbff; } .n { color: #f7df71; } .s { color: #5cd6a9; } .b { color: #f5774d; } .m { color: var(--muted); }
+  /* teleop */
+  .form { position: absolute; inset: 0; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 9px; }
+  .field { display: grid; grid-template-columns: 54px 1fr 64px; gap: 8px; align-items: center; }
+  .field label { font-family: var(--mono); color: var(--muted); }
+  .field input[type=number] { width: 100%; background: var(--input); border: 1px solid var(--line); color: var(--text); border-radius: 4px; padding: 4px 6px; font: 12px var(--mono); text-align: right; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .sect { font-size: 10.5px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin-top: 2px; }
+  .btns { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn { font: inherit; background: var(--input); border: 1px solid var(--line); color: var(--text); padding: 5px 11px; border-radius: 4px; cursor: pointer; }
+  .btn:hover { border-color: var(--muted); }
+  .btn.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; font-weight: 600; }
+  .btn.primary:hover { background: var(--accent); }
+  .btn.danger { color: var(--bad); border-color: #f2667a55; }
+  .chk { display: flex; gap: 6px; align-items: center; color: var(--muted); }
+  textarea { flex: 1; min-height: 90px; resize: none; background: var(--input); border: 1px solid var(--line); color: var(--text); border-radius: 4px; padding: 8px; font: 12px/1.5 var(--mono); }
+  textarea:focus, input:focus { outline: 1px solid var(--accent); }
+  .msg { font-family: var(--mono); font-size: 11.5px; color: var(--ok); min-height: 16px; }
+  .msg.bad { color: var(--bad); }
+  select.topic { appearance: none; cursor: pointer; }
+  /* resizable layout */
+  .main { position: relative; min-height: 0; display: grid; }
+  .gutter { position: absolute; z-index: 5; }
+  .gutter.v { cursor: col-resize; width: 8px; }
+  .gutter.h { cursor: row-resize; height: 8px; }
+  .gutter:hover, .gutter.drag { background: #9b87f555; }
+  body.resizing { user-select: none; }
+  body.resizing canvas { pointer-events: none; }
+  /* topics drawer */
+  .drawer { position: absolute; z-index: 10; left: 0; top: 0; bottom: 0; width: 340px; background: var(--panel); border-right: 1px solid var(--line); box-shadow: 8px 0 24px #0008; display: flex; flex-direction: column; }
+  .drawer[hidden] { display: none; }
+  .drawer input { margin: 8px; background: var(--input); border: 1px solid var(--line); color: var(--text); border-radius: 4px; padding: 6px 8px; font: 12px var(--mono); }
+  .topics { overflow: auto; flex: 1; }
+  .trow { padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  .trow .tn { font-family: var(--mono); }
+  .trow .tt { color: var(--muted); font-size: 11.5px; display: flex; gap: 10px; }
+  .trow .tt span:first-child { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* keyboard hints */
+  .keys { display: grid; grid-template-columns: repeat(3, auto); gap: 4px 10px; color: var(--muted); font-size: 11.5px; justify-content: start; }
+  kbd { font: 11px var(--mono); background: var(--input); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; color: var(--text); }
+  .keys.armed kbd { border-color: #9b87f588; }
 </style>
 </head>
 <body>
-<main>
-  <h1>Arm web control</h1>
-  <p>Two takes on the same roll / pitch / yaw controller. Both drive the simulated arm through the <code>web_control</code> node.</p>
-  <div class="cards">
-    <a class="a" href="dials.html"><div class="sw"></div><h2>Option A: Dials</h2><span>Light, hands-on: drag three dials for yaw, pitch and roll; presets; target ghost in 3D.</span></a>
-    <a class="b" href="studio.html"><div class="sw"></div><h2>Option B: Studio</h2><span>Foxglove-style dark panel layout: 3D, live plot, raw messages, teleop sliders and a JSON publish panel.</span></a>
+<div class="top">
+  <div class="logo" title="Arm Studio"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20h8M9 20v-5l6-6 4 3"/><circle cx="9" cy="15" r="1.4" fill="#fff"/><circle cx="15" cy="9" r="1.4" fill="#fff"/></svg></div>
+  <div class="crumb"><span class="dim">Layout</span> Arm teleop <span class="dim">&#9662;</span></div>
+  <div class="src"><span class="dot" id="dot"></span><span id="src">http://localhost:8080 &middot; web_control</span></div>
+  <span class="clock" id="clock"></span>
+  <button class="ibtn" title="Stop" id="topstop"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg></button>
+</div>
+
+<div class="body">
+  <nav class="rail">
+    <button class="ibtn" title="Topics" id="topicsbtn" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+    <button class="ibtn" title="Reset panel layout" id="resetlayout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/></svg></button>
+  </nav>
+
+  <div class="main" id="main">
+  <aside class="drawer" id="drawer" hidden>
+    <div class="ph"><span class="title">Topics</span><span class="topic" id="tcount"></span><span class="sp"></span>
+      <button class="ibtn" title="Close" id="closedrawer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <input id="tfilter" placeholder="Filter topics" aria-label="Filter topics">
+    <div class="topics" id="topics"></div>
+  </aside>
+  <div class="grid" id="grid">
+    <section class="panel" id="view">
+      <div class="ph"><span class="title">3D</span><span class="topic">/joint_states</span><span class="sp"></span>
+        <button class="ibtn" title="Reset view" id="resetview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button></div>
+      <div class="pb"><canvas id="c3d"></canvas>
+        <div class="overlay" id="poseov"></div></div>
+    </section>
+
+    <section class="panel" id="plot">
+      <div class="ph"><span class="title">Plot</span><span class="topic">tool roll / pitch / yaw (deg)</span><span class="sp"></span>
+        <select class="topic" id="window"><option value="10">10 s</option><option value="20" selected>20 s</option><option value="60">60 s</option></select></div>
+      <div class="pb"><canvas id="cplot"></canvas>
+        <div class="legend"><span><i style="background:var(--c1)"></i>roll</span><span><i style="background:var(--c2)"></i>pitch</span><span><i style="background:var(--c3)"></i>yaw</span></div></div>
+    </section>
+
+    <section class="panel" id="raw">
+      <div class="ph"><span class="title">Raw Messages</span>
+        <select class="topic" id="rawtopic"><option>/joint_states</option><option>/tool_pose</option><option>/web/last_command</option></select>
+        <span class="sp"></span><label class="chk"><input type="checkbox" id="pause"> pause</label></div>
+      <div class="pb"><div class="tree" id="tree"></div></div>
+    </section>
+
+    <section class="panel" id="teleop">
+      <div class="ph"><span class="title">Teleop</span><span class="topic">POST /api/pose</span><span class="sp"></span>
+        <label class="chk" style="padding-right:6px"><input type="checkbox" id="auto" checked> publish on change</label></div>
+      <div class="pb"><div class="form" id="form">
+        <div class="sect">Orientation (deg)</div>
+        <div id="f-orient"></div>
+        <div class="sect">Position (m)</div>
+        <div id="f-pos"></div>
+        <div class="btns">
+          <button class="btn primary" id="pub">Publish</button>
+          <button class="btn" id="sync">Sync from robot</button>
+          <button class="btn danger" id="stop">Stop</button>
+        </div>
+        <div class="msg" id="tmsg"></div>
+        <div class="sect">Keyboard <span style="text-transform:none;letter-spacing:0">(not while typing in a box; Shift = fine steps)</span></div>
+        <div class="keys" id="keys">
+          <span><kbd>Q</kbd>/<kbd>E</kbd> roll</span><span><kbd>W</kbd>/<kbd>S</kbd> pitch</span><span><kbd>A</kbd>/<kbd>D</kbd> yaw</span>
+          <span><kbd>R</kbd>/<kbd>F</kbd> height</span><span><kbd>T</kbd>/<kbd>G</kbd> reach</span><span><kbd>Esc</kbd> stop</span>
+        </div>
+      </div></div>
+    </section>
+
+    <section class="panel" id="publish">
+      <div class="ph"><span class="title">Publish</span><span class="topic">POST</span>
+        <select class="topic" id="ptopic"><option value="pose">/api/pose</option><option value="joints">/api/joints</option></select><span class="sp"></span></div>
+      <div class="pb"><div class="form">
+        <textarea id="json" spellcheck="false"></textarea>
+        <div class="btns"><button class="btn primary" id="send">Publish</button><button class="btn" id="fill">Fill from robot</button></div>
+        <div class="msg" id="pmsg"></div>
+      </div></div>
+    </section>
   </div>
-</main>
+  </div>
+</div>
+
+<script src="common.js"></script>
+<script>
+"use strict";
+const { api, poll, streamer, Viewer, fmt } = Arm;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const $ = (id) => document.getElementById(id);
+
+// ---------------------------------------------------------------- 3D ----
+const viewer = new Viewer($("c3d"), {
+  bg: css("--panel"), grid: "#2c2c37", link: "#c9c9d4", linkEdge: "#0d0d11", joint: css("--accent"),
+  gripper: css("--c4"), ghost: css("--accent"), bad: css("--bad"),
+  x: "#f2667a", y: "#4fd1a5", z: "#4e98e2", text: css("--muted"),
+});
+$("resetview").onclick = () => { viewer.az = -0.65; viewer.el = 0.42; viewer.zoom = 1; viewer.draw(); };
+
+// --------------------------------------------------------------- plot ----
+const hist = []; // {t, roll, pitch, yaw}
+const plotC = $("cplot"), pctx = plotC.getContext("2d");
+function drawPlot() {
+  const dpr = devicePixelRatio || 1, r = plotC.getBoundingClientRect();
+  if (plotC.width !== Math.round(r.width * dpr)) { plotC.width = Math.round(r.width * dpr); plotC.height = Math.round(r.height * dpr); }
+  pctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const W = r.width, H = r.height, L = 40, R = 10, T = 26, B = 22;
+  pctx.fillStyle = css("--panel"); pctx.fillRect(0, 0, W, H);
+  const win = +$("window").value, now = performance.now() / 1000;
+  const y = (v) => T + (1 - (v + 180) / 360) * (H - T - B);
+  const x = (t) => L + (1 - (now - t) / win) * (W - L - R);
+  pctx.font = "10.5px " + css("--mono"); pctx.textAlign = "right"; pctx.textBaseline = "middle";
+  for (let v = -180; v <= 180; v += 90) {
+    pctx.strokeStyle = v === 0 ? "#3a3a46" : "#25252e"; pctx.lineWidth = 1;
+    pctx.beginPath(); pctx.moveTo(L, y(v)); pctx.lineTo(W - R, y(v)); pctx.stroke();
+    pctx.fillStyle = css("--muted"); pctx.fillText(v, L - 6, y(v));
+  }
+  pctx.textAlign = "center";
+  for (let s = 0; s <= win; s += win / 4) pctx.fillText(s ? `-${s}s` : "now", x(now - s), H - 9);
+  const series = [["roll", "--c1"], ["pitch", "--c2"], ["yaw", "--c3"]];
+  pctx.save(); pctx.beginPath(); pctx.rect(L, T, W - L - R, H - T - B); pctx.clip();
+  for (const [k, c] of series) {
+    pctx.strokeStyle = css(c); pctx.lineWidth = 1.6; pctx.beginPath();
+    let prev = null;
+    for (const h of hist) {
+      if (now - h.t > win + 1) continue;
+      // break the line on +-180 wrap-around
+      if (prev !== null && Math.abs(h[k] - prev) > 180) pctx.moveTo(x(h.t), y(h[k]));
+      else pctx.lineTo(x(h.t), y(h[k]));
+      prev = h[k];
+    }
+    pctx.stroke();
+    // dashed line = the value we last asked for
+    if (targetPose && k in targetPose) {
+      pctx.setLineDash([5, 4]); pctx.lineWidth = 1; pctx.globalAlpha = 0.7;
+      pctx.beginPath(); pctx.moveTo(L, y(targetPose[k])); pctx.lineTo(W - R, y(targetPose[k])); pctx.stroke();
+      pctx.setLineDash([]); pctx.globalAlpha = 1;
+    }
+  }
+  pctx.restore();
+}
+let targetPose = null; // last successfully sent {roll, pitch, yaw, ...}
+new ResizeObserver(drawPlot).observe(plotC);
+
+// ------------------------------------------------------- raw messages ----
+function tree(v, ind = "") {
+  if (Array.isArray(v)) {
+    if (v.every((x) => typeof x !== "object")) return "[" + v.map((x) => tree(x)).join(", ") + "]";
+    return "\n" + v.map((x, i) => `${ind}<span class="m">${i}:</span> ${tree(x, ind + "  ")}`).join("\n");
+  }
+  if (v && typeof v === "object")
+    return "\n" + Object.entries(v).map(([k, x]) => `${ind}<span class="k">${k}</span>: ${tree(x, ind + "  ")}`).join("\n");
+  if (typeof v === "number") return `<span class="n">${Number.isInteger(v) ? v : v.toFixed(5)}</span>`;
+  if (typeof v === "boolean") return `<span class="b">${v}</span>`;
+  if (v === null) return `<span class="m">null</span>`;
+  return `<span class="s">"${String(v).replace(/</g, "&lt;")}"</span>`;
+}
+let rawTick = 0;
+function drawRaw(s) {
+  if ($("pause").checked || ++rawTick % 3) return;
+  const topic = $("rawtopic").value;
+  let msg;
+  if (topic === "/joint_states") {
+    const t = Date.now() / 1000;
+    msg = { header: { stamp: { sec: Math.floor(t), nanosec: Math.floor((t % 1) * 1e9) }, frame_id: "" },
+      name: s.joint_names, position: s.joints ? s.joints.map((d) => d * Math.PI / 180) : [] };
+  } else if (topic === "/tool_pose") {
+    msg = s.pose ? { roll_deg: s.pose.roll, pitch_deg: s.pose.pitch, yaw_deg: s.pose.yaw, reach_m: s.pose.reach, height_m: s.pose.height } : null;
+  } else msg = s.last_command;
+  $("tree").innerHTML = tree(msg).replace(/^\n/, "");
+}
+
+// ------------------------------------------------------------- teleop ----
+const FIELDS = [
+  ["roll", -180, 180, 1, "f-orient"], ["pitch", -90, 90, 1, "f-orient"], ["yaw", -180, 180, 1, "f-orient"],
+  ["reach", 0.02, 0.55, 0.005, "f-pos"], ["height", 0, 0.7, 0.005, "f-pos"], ["speed", 0.2, 2, 0.1, "f-pos"],
+];
+const inputs = {};
+for (const [k, min, max, step, host] of FIELDS) {
+  const row = document.createElement("div");
+  row.className = "field";
+  row.innerHTML = `<label for="r-${k}">${k}</label><input type="range" id="r-${k}" min="${min}" max="${max}" step="${step}">
+    <input type="number" min="${min}" max="${max}" step="${step}" aria-label="${k} value">`;
+  $(host).appendChild(row);
+  const [range, num] = row.querySelectorAll("input");
+  const set = (v, emit) => { range.value = v; num.value = (+range.value).toFixed(step < 1 ? 3 : 0); if (emit) onTeleop(); };
+  range.oninput = () => set(range.value, true);
+  num.onchange = () => set(num.value, true);
+  inputs[k] = { set, get: () => +range.value };
+}
+inputs.speed.set(1);
+const target = () => Object.fromEntries(Object.keys(inputs).map((k) => [k, inputs[k].get()]));
+let ghost = null, ghostBad = false, last = null, synced = false;
+const say = (el, ok, m) => { el.className = "msg" + (ok ? "" : " bad"); el.textContent = m; };
+const onResult = (el) => (res, sent) => {
+  ghostBad = !res.ok;
+  if (res.target) ghost = res.target;
+  if (res.ok) targetPose = sent && "roll" in sent ? sent : null;
+  say(el, res.ok, res.ok ? `ok  target=[${res.target.map((v) => fmt(v)).join(", ")}]` : res.message);
+};
+const stream = streamer(api.pose, 80, onResult($("tmsg")));
+function onTeleop() { if ($("auto").checked) stream(target()); }
+$("pub").onclick = () => stream(target());
+function sync() {
+  if (!last || !last.pose) return;
+  for (const k of ["roll", "pitch", "yaw", "reach", "height"]) inputs[k].set(last.pose[k]);
+  synced = true;
+}
+$("sync").onclick = sync;
+const stop = async () => { ghost = null; targetPose = null; say($("tmsg"), true, (await api.stop()).message); };
+$("stop").onclick = stop;
+$("topstop").onclick = stop;
+
+// ------------------------------------------------------------ publish ----
+function fillJSON() {
+  const p = last && last.pose;
+  const body = $("ptopic").value === "pose"
+    ? { roll: Math.round(p ? p.roll : 0), pitch: Math.round(p ? p.pitch : -90), yaw: Math.round(p ? p.yaw : 0),
+        reach: +(p ? p.reach : 0.25).toFixed(3), height: +(p ? p.height : 0.15).toFixed(3), speed: 1 }
+    : { positions: last && last.joints ? last.joints.map((v) => Math.round(v)) : [0, 0, 0, 0, 0], speed: 1 };
+  $("json").value = JSON.stringify(body, null, 2);
+}
+$("ptopic").onchange = fillJSON;
+$("fill").onclick = fillJSON;
+$("send").onclick = async () => {
+  let body;
+  try { body = JSON.parse($("json").value); } catch (e) { return say($("pmsg"), false, "invalid JSON: " + e.message); }
+  const res = $("ptopic").value === "pose" ? await api.pose(body) : await api.joints(body.positions, body.speed);
+  onResult($("pmsg"))(res, $("ptopic").value === "pose" ? body : null);
+};
+
+// ------------------------------------------------------------- layout ----
+// Drag the gaps between panels to resize; sizes are kept in localStorage.
+const LAYOUT_KEY = "armstudio.layout.v1";
+const DEFAULT_LAYOUT = { cols: [1.35, 1, 0.85], rows: [1.15, 1] };
+let layout = (() => {
+  try {
+    const l = JSON.parse(localStorage.getItem(LAYOUT_KEY));
+    if (l && l.cols.length === 3 && l.rows.length === 2) return l;
+  } catch (e) { /* ignore bad saved layout */ }
+  return structuredClone(DEFAULT_LAYOUT);
+})();
+const grid = $("grid"), main = $("main");
+function gutterEl(kind, label) {
+  const d = document.createElement("div");
+  d.className = "gutter " + kind;
+  d.setAttribute("role", "separator");
+  d.title = label;
+  main.appendChild(d);
+  return d;
+}
+const gutters = [
+  { el: gutterEl("v", "Drag to resize"), axis: "cols", i: 0, a: "view", b: "plot" },
+  { el: gutterEl("v", "Drag to resize"), axis: "cols", i: 1, a: "plot", b: "teleop" },
+  { el: gutterEl("h", "Drag to resize"), axis: "rows", i: 0, a: "plot", b: "raw" },
+];
+function applyLayout() {
+  grid.style.gridTemplateColumns = layout.cols.map((f) => `minmax(0, ${f}fr)`).join(" ");
+  grid.style.gridTemplateRows = layout.rows.map((f) => `minmax(0, ${f}fr)`).join(" ");
+  placeGutters();
+}
+function placeGutters() {
+  const m = main.getBoundingClientRect(), r = (id) => $(id).getBoundingClientRect();
+  const put = (el, left, top, w, h) => Object.assign(el.style, { left: left + "px", top: top + "px", width: w + "px", height: h + "px" });
+  const view = r("view"), plot = r("plot"), raw = r("raw"), teleop = r("teleop");
+  put(gutters[0].el, (view.right + plot.left) / 2 - 4 - m.left, view.top - m.top, 8, view.height);
+  put(gutters[1].el, (plot.right + teleop.left) / 2 - 4 - m.left, view.top - m.top, 8, view.height);
+  put(gutters[2].el, plot.left - m.left, (plot.bottom + raw.top) / 2 - 4 - m.top, teleop.right - plot.left, 8);
+}
+for (const g of gutters) {
+  g.el.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    g.el.setPointerCapture(e.pointerId);
+    g.el.classList.add("drag");
+    document.body.classList.add("resizing");
+    const horiz = g.axis === "cols";
+    const ra = $(g.a).getBoundingClientRect(), rb = $(g.b).getBoundingClientRect();
+    const sizeA = horiz ? ra.width : ra.height, total = sizeA + (horiz ? rb.width : rb.height);
+    const start = horiz ? e.clientX : e.clientY;
+    const arr = layout[g.axis], sumF = arr[g.i] + arr[g.i + 1], MIN = 160;
+    const move = (ev) => {
+      const a = Math.max(MIN, Math.min(total - MIN, sizeA + (horiz ? ev.clientX : ev.clientY) - start));
+      arr[g.i] = (sumF * a) / total;
+      arr[g.i + 1] = sumF - arr[g.i];
+      applyLayout();
+    };
+    const up = () => {
+      g.el.removeEventListener("pointermove", move);
+      g.el.removeEventListener("pointerup", up);
+      g.el.classList.remove("drag");
+      document.body.classList.remove("resizing");
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+    };
+    g.el.addEventListener("pointermove", move);
+    g.el.addEventListener("pointerup", up);
+  });
+}
+new ResizeObserver(placeGutters).observe(grid);
+$("resetlayout").onclick = () => {
+  layout = structuredClone(DEFAULT_LAYOUT);
+  localStorage.removeItem(LAYOUT_KEY);
+  applyLayout();
+};
+applyLayout();
+
+// ------------------------------------------------------------- topics ----
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+let topicList = null, topicsTimer = null;
+function renderTopics() {
+  if (!topicList) { $("topics").innerHTML = '<div class="trow m">web_control not reachable</div>'; return; }
+  const f = $("tfilter").value.trim().toLowerCase();
+  const shown = topicList.filter((t) => (t.name + " " + t.type).toLowerCase().includes(f));
+  $("tcount").textContent = `${shown.length} / ${topicList.length}`;
+  $("topics").innerHTML = shown.map((t) =>
+    `<div class="trow"><div class="tn">${esc(t.name)}</div><div class="tt"><span title="${esc(t.type)}">${esc(t.type)}</span>` +
+    `<span>${t.publishers} pub</span><span>${t.subscribers} sub</span></div></div>`).join("") || '<div class="trow m">no matching topics</div>';
+}
+async function loadTopics() {
+  try { topicList = (await api.topics()).topics || []; } catch (e) { topicList = null; }
+  renderTopics();
+}
+function toggleDrawer(open) {
+  $("drawer").hidden = !open;
+  $("topicsbtn").classList.toggle("active", open);
+  $("topicsbtn").setAttribute("aria-pressed", open);
+  clearInterval(topicsTimer);
+  if (open) { loadTopics(); topicsTimer = setInterval(loadTopics, 2000); $("tfilter").focus(); }
+}
+$("topicsbtn").onclick = () => toggleDrawer($("drawer").hidden);
+$("closedrawer").onclick = () => toggleDrawer(false);
+$("tfilter").oninput = renderTopics;
+
+// ----------------------------------------------------------- keyboard ----
+const KEYS = {
+  q: ["roll", -5], e: ["roll", 5], w: ["pitch", 5], s: ["pitch", -5], a: ["yaw", 5], d: ["yaw", -5],
+  r: ["height", 0.01], f: ["height", -0.01], t: ["reach", 0.01], g: ["reach", -0.01],
+};
+let keyFlash = null;
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("textarea, select, input[type=number], input:not([type])") || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === "Escape") { if (!$("drawer").hidden) toggleDrawer(false); else stop(); return; }
+  const k = KEYS[e.key.toLowerCase()];
+  if (!k) return;
+  e.preventDefault();
+  const [field, step] = k;
+  inputs[field].set(inputs[field].get() + step * (e.shiftKey ? 0.2 : 1));
+  stream(target());
+  $("keys").classList.add("armed");
+  clearTimeout(keyFlash);
+  keyFlash = setTimeout(() => $("keys").classList.remove("armed"), 250);
+});
+
+// --------------------------------------------------------------- loop ----
+setInterval(() => ($("clock").textContent = new Date().toLocaleTimeString([], { hour12: false })), 500);
+poll((s) => {
+  last = s;
+  const on = !!(s && s.connected);
+  $("dot").classList.toggle("on", on);
+  $("src").textContent = !s ? "http://localhost:8080 · disconnected" : on ? "http://localhost:8080 · web_control" : "http://localhost:8080 · no /joint_states";
+  if (!s || !s.joints) { viewer.set(null); return; }
+  if (!synced) { sync(); fillJSON(); }
+  const p = s.pose;
+  hist.push({ t: performance.now() / 1000, roll: p.roll, pitch: p.pitch, yaw: p.yaw });
+  while (hist.length && performance.now() / 1000 - hist[0].t > 62) hist.shift();
+  if (ghost && !ghostBad && ghost.every((v, i) => Math.abs(v - s.joints[i]) < 1.5)) ghost = null;
+  viewer.set(s.joints, ghost, ghostBad);
+  $("poseov").innerHTML = ["roll", "pitch", "yaw"].map((k) => `<span><b>${k}</b>${fmt(p[k]).padStart(7)}&deg;</span>`).join("") +
+    `<span><b>reach</b>${fmt(p.reach * 100).padStart(7)} cm</span><span><b>height</b>${fmt(p.height * 100).padStart(7)} cm</span>`;
+  drawPlot();
+  drawRaw(s);
+});
+</script>
 </body>
 </html>

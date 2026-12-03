@@ -4,6 +4,7 @@ STEP 2/3 - full physics simulation in Gazebo, controlled through ros2_control.
     ros2 launch arm_bringup gazebo.launch.py                 # Gazebo + RViz + IK marker
     ros2 launch arm_bringup gazebo.launch.py sliders:=true   # + joint slider window
     ros2 launch arm_bringup gazebo.launch.py gui:=false      # no Gazebo window (faster)
+    ros2 launch arm_bringup gazebo.launch.py web:=false      # skip the web UI (http://localhost:8080)
 
 What happens, in order:
   1. robot_state_publisher publishes the URDF on /robot_description
@@ -13,7 +14,7 @@ What happens, in order:
   4. Once spawned, two controllers are started:
        joint_state_broadcaster  -> /joint_states
        arm_controller           <- /arm_controller/joint_trajectory
-  5. ik_node (drag-the-marker IK) and RViz start.
+  5. ik_node (drag-the-marker IK), RViz and web_control (browser UI on :8080) start.
 """
 
 import os
@@ -65,6 +66,7 @@ def generate_launch_description():
     rviz = LaunchConfiguration("rviz")
     sliders = LaunchConfiguration("sliders")
     ik = LaunchConfiguration("ik")
+    web = LaunchConfiguration("web")
 
     robot_description = robot_description_xml(xacro_file, controllers)
     sim_time = {"use_sim_time": True}
@@ -108,6 +110,10 @@ def generate_launch_description():
         parameters=[{"mode": "controller"}, sim_time],
         output="screen", condition=IfCondition(sliders),
     )
+    web_node = Node(
+        package="arm_control", executable="web_control",
+        output="screen", condition=IfCondition(web),
+    )
     rviz_node = Node(
         package="rviz2", executable="rviz2", arguments=["-d", rviz_config],
         parameters=[sim_time], output="log", condition=IfCondition(rviz),
@@ -118,11 +124,12 @@ def generate_launch_description():
         DeclareLaunchArgument("rviz", default_value="true", description="Start RViz"),
         DeclareLaunchArgument("sliders", default_value="false", description="Start the joint slider window"),
         DeclareLaunchArgument("ik", default_value="true", description="Start the IK node"),
+        DeclareLaunchArgument("web", default_value="true", description="Start the web UI on http://localhost:8080"),
         robot_state_publisher,
         gazebo,
         spawn,
         # Start controllers only after the robot exists in Gazebo, one after the other
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[jsb])),
         RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[arm])),
-        RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[ik_node, slider_node, rviz_node])),
+        RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[ik_node, slider_node, rviz_node, web_node])),
     ])

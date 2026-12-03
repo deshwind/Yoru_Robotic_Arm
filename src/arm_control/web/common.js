@@ -21,6 +21,7 @@
 
   const api = {
     state: () => getJSON("/api/state"),
+    topics: () => getJSON("/api/topics"),
     pose: (p) => getJSON("/api/pose", { method: "POST", body: JSON.stringify(p) }),
     joints: (positions, speed) =>
       getJSON("/api/joints", { method: "POST", body: JSON.stringify({ positions, speed }) }),

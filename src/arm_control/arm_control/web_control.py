@@ -12,6 +12,7 @@ only, nothing to install). The browser never talks ROS directly:
 
 HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     GET  /api/state    current joints + tool roll/pitch/yaw/reach/height
+    GET  /api/topics   ROS topics with type and publisher/subscriber counts
     POST /api/pose     {"roll":0, "pitch":-90, "yaw":30, "reach":0.25, "height":0.15}
     POST /api/joints   {"positions":[j1, j2, j3, j4, j5]}
     POST /api/stop     hold the current position
@@ -117,6 +118,17 @@ class WebControlNode(Node):
             }
         return 200, out
 
+    def api_topics(self):
+        topics = []
+        for name, types in sorted(self.get_topic_names_and_types()):
+            topics.append({
+                "name": name,
+                "type": ", ".join(types),
+                "publishers": self.count_publishers(name),
+                "subscribers": self.count_subscribers(name),
+            })
+        return 200, {"topics": topics}
+
     def api_pose(self, body):
         try:
             args = [math.radians(float(body[k])) for k in ("yaw", "pitch", "roll")]
@@ -157,7 +169,7 @@ class WebControlNode(Node):
 
 
 def make_handler(node: WebControlNode, web_root: str):
-    routes_get = {"/api/state": node.api_state}
+    routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics}
     routes_post = {"/api/pose": node.api_pose, "/api/joints": node.api_joints, "/api/stop": node.api_stop}
 
     class Handler(BaseHTTPRequestHandler):
