@@ -8,12 +8,14 @@ STEP 2/3 - full physics simulation in Gazebo, controlled through ros2_control.
 
 What happens, in order:
   1. robot_state_publisher publishes the URDF on /robot_description
-  2. Gazebo starts with an empty world
-  3. spawn_entity.py reads /robot_description and creates the arm in Gazebo.
-     The URDF's gazebo_ros2_control plugin starts a controller_manager.
-  4. Once spawned, two controllers are started:
+  2. Gazebo starts worlds/table.world (floor, light, three blocks)
+  3. spawn_entity.py reads /robot_description and creates the arm (with its
+     table) in Gazebo. The URDF's gazebo_ros2_control plugin starts a
+     controller_manager.
+  4. Once spawned, three controllers are started, one after the other:
        joint_state_broadcaster  -> /joint_states
        arm_controller           <- /arm_controller/joint_trajectory
+       gripper_controller       <- /gripper_controller/joint_trajectory
   5. ik_node (drag-the-marker IK), RViz and web_control (browser UI on :8080) start.
 """
 
@@ -80,7 +82,8 @@ def generate_launch_description():
 
     gazebo = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(gazebo_share, "launch", "gazebo.launch.py")),
-        launch_arguments={"gui": gui, "verbose": "false"}.items(),
+        launch_arguments={"gui": gui, "verbose": "false",
+                          "world": os.path.join(bringup_share, "worlds", "table.world")}.items(),
     )
 
     spawn = Node(
@@ -100,6 +103,7 @@ def generate_launch_description():
 
     jsb = spawner("joint_state_broadcaster")
     arm = spawner("arm_controller")
+    gripper = spawner("gripper_controller")
 
     ik_node = Node(
         package="arm_control", executable="ik_node", parameters=[sim_time],
@@ -131,5 +135,6 @@ def generate_launch_description():
         # Start controllers only after the robot exists in Gazebo, one after the other
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[jsb])),
         RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[arm])),
-        RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[ik_node, slider_node, rviz_node, web_node])),
+        RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[gripper])),
+        RegisterEventHandler(OnProcessExit(target_action=gripper, on_exit=[ik_node, slider_node, rviz_node, web_node])),
     ])

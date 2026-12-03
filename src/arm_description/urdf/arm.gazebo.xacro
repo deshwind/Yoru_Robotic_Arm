@@ -1,5 +1,6 @@
 <?xml version="1.0"?>
-<!-- Gazebo-specific bits: the ros2_control plugin and link colours. -->
+<!-- Gazebo-specific bits: the ros2_control plugin and contact/friction settings.
+     Colours come from the .dae meshes, so no <material> overrides here. -->
 <robot xmlns:xacro="http://www.ros.org/wiki/xacro">
 
   <gazebo>
@@ -8,12 +9,32 @@
     </plugin>
   </gazebo>
 
-  <!-- RViz <material> colours are ignored by Gazebo, so set them again here -->
-  <gazebo reference="base_link"><material>Gazebo/DarkGrey</material></gazebo>
-  <gazebo reference="link1"><material>Gazebo/Grey</material></gazebo>
-  <gazebo reference="link2"><material>Gazebo/Orange</material></gazebo>
-  <gazebo reference="link3"><material>Gazebo/Orange</material></gazebo>
-  <gazebo reference="link4"><material>Gazebo/Grey</material></gazebo>
-  <gazebo reference="link5"><material>Gazebo/DarkGrey</material></gazebo>
+  <!-- Grippy rubber finger pads. kp/kd = contact stiffness/damping,
+       minDepth lets contacts settle without jitter. -->
+  <xacro:macro name="grippy" params="link">
+    <gazebo reference="${link}">
+      <mu1>2.0</mu1>
+      <mu2>2.0</mu2>
+      <kp>1000000.0</kp>
+      <kd>100.0</kd>
+      <minDepth>0.001</minDepth>
+      <maxVel>0.0</maxVel>
+    </gazebo>
+  </xacro:macro>
+  <xacro:grippy link="left_finger"/>
+  <xacro:grippy link="right_finger"/>
+
+  <!-- Locks an object to the gripper while BOTH fingers squeeze it, so it
+       doesn't slip out when the (position-controlled) arm lifts it.
+       Source: arm_gazebo/src/grasp_fix.cpp -->
+  <gazebo>
+    <plugin name="grasp_fix" filename="libarm_grasp_fix.so">
+      <finger_joint>left_finger_joint</finger_joint>
+      <finger_joint>right_finger_joint</finger_joint>
+      <contact_steps>20</contact_steps>
+      <release_distance>0.002</release_distance>
+    </plugin>
+  </gazebo>
+
 
 </robot>

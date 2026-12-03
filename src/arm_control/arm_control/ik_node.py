@@ -1,21 +1,21 @@
 """
-ik_node: move the arm by telling it WHERE the gripper should go.
+ik_node: move the arm by telling it WHERE the gripper should be and which way it should face.
 
-Two ways to give it a target:
-  1. Drag the 3D marker in RViz (the arrows/sphere at the gripper tip).
+Ways to give it a target:
+  1. Drag the 3D marker in RViz: arrows move it, rings rotate it.
      Green marker = reachable, red = unreachable.
-  2. Publish a point:
+  2. Publish a full pose (position + orientation) in base_link:
+       ros2 topic pub --once /ik_target_pose geometry_msgs/msg/PoseStamped \
+         "{header: {frame_id: base_link}, pose: {position: {x: 0.35, y: 0.0, z: 0.15},
+           orientation: {x: 0.0, y: 1.0, z: 0.0, w: 0.0}}}"
+  3. Publish just a point; the gripper then points straight down:
        ros2 topic pub --once /ik_target geometry_msgs/msg/PointStamped \
          "{header: {frame_id: base_link}, point: {x: 0.3, y: 0.0, z: 0.15}}"
 
-For each target it runs inverse_kinematics() (see kinematics.py) and sends
-the resulting joint angles to the arm controller.
+For each target it runs inverse_kinematics() (see kinematics.py), starting
+from the current joint angles, and sends the result to the arm controller.
 
 Parameters:
-  auto_pitch (bool, default true)   pick the gripper angle automatically
-  pitch_deg  (float, default -90)   gripper angle when auto_pitch is false
-                                    (-90 = pointing down, 0 = horizontal)
-  elbow_up   (bool, default true)
   max_joint_speed (float, rad/s, default 1.0)
   follow_while_dragging (bool, default true)
 """
@@ -24,8 +24,9 @@ import math
 import signal
 import time
 
+import numpy as np
 import rclpy
-from geometry_msgs.msg import Point, PointStamped, Pose
+from geometry_msgs.msg import PointStamped, Pose, PoseStamped
 from interactive_markers import InteractiveMarkerServer
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -38,19 +39,51 @@ from visualization_msgs.msg import (
     Marker,
 )
 
-from arm_control.kinematics import JOINT_NAMES, inverse_kinematics
+from arm_control.kinematics import (
+    HOME_POSE,
+    JOINT_NAMES,
+    R_DOWN,
+    inverse_kinematics,
+    matrix_to_rpy,
+    pose_to_matrix,
+)
 from arm_control.ros_utils import TRAJECTORY_TOPIC, single_point_trajectory, travel_time
 
 MARKER_NAME = "ik_target"
-START_POINT = (0.30, 0.0, 0.20)
+WORLD_FRAMES = ("", "base_link", "table")
+
+
+def quat_to_matrix(q) -> np.ndarray:
+    x, y, z, w = q.x, q.y, q.z, q.w
+    return np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ])
+
+
+def matrix_to_quat(R: np.ndarray):
+    """Rotation matrix -> (x, y, z, w)."""
+    w = math.sqrt(max(0.0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2
+    x = math.sqrt(max(0.0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2
+    y = math.sqrt(max(0.0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2
+    z = math.sqrt(max(0.0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2
+    x = math.copysign(x, R[2, 1] - R[1, 2])
+    y = math.copysign(y, R[0, 2] - R[2, 0])
+    z = math.copysign(z, R[1, 0] - R[0, 1])
+    return x, y, z, w
+
+
+def pose_msg_to_matrix(p: Pose) -> np.ndarray:
+    T = np.eye(4)
+    T[:3, :3] = quat_to_matrix(p.orientation)
+    T[:3, 3] = (p.position.x, p.position.y, p.position.z)
+    return T
 
 
 class IKNode(Node):
     def __init__(self):
         super().__init__("ik_node")
-        self.declare_parameter("auto_pitch", True)
-        self.declare_parameter("pitch_deg", -90.0)
-        self.declare_parameter("elbow_up", True)
         self.declare_parameter("max_joint_speed", 1.0)
         self.declare_parameter("follow_while_dragging", True)
 
@@ -60,13 +93,15 @@ class IKNode(Node):
 
         self.traj_pub = self.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
         self.create_subscription(JointState, "/joint_states", self._on_joint_states, 10)
-        self.create_subscription(PointStamped, "/ik_target", self._on_target_topic, 10)
+        self.create_subscription(PointStamped, "/ik_target", self._on_point_topic, 10)
+        self.create_subscription(PoseStamped, "/ik_target_pose", self._on_pose_topic, 10)
 
         self.server = InteractiveMarkerServer(self, "ik_marker")
-        self._make_marker(Point(x=START_POINT[0], y=START_POINT[1], z=START_POINT[2]), reachable=True)
+        self._make_marker(pose_to_matrix(*HOME_POSE))
 
         self.get_logger().info(
-            "IK node ready. Drag the marker in RViz, or publish a geometry_msgs/PointStamped on /ik_target."
+            "IK node ready. Drag/rotate the marker in RViz, or publish on /ik_target_pose (PoseStamped) "
+            "or /ik_target (PointStamped, gripper pointing down)."
         )
 
     # ------------------------------------------------------------------ inputs
@@ -75,23 +110,29 @@ class IKNode(Node):
         if all(n in pos for n in JOINT_NAMES):
             self.current_q = [pos[n] for n in JOINT_NAMES]
 
-    def _on_target_topic(self, msg: PointStamped):
-        if msg.header.frame_id not in ("", "base_link", "world"):
-            self.get_logger().warn(
-                f"target frame '{msg.header.frame_id}' ignored; treating the point as base_link coordinates"
-            )
-        p = msg.point
-        ok = self.solve_and_move(p.x, p.y, p.z)
-        # move the RViz marker to the requested point as well
-        pose = Pose()
-        pose.position = p
-        pose.orientation.w = 1.0
-        self.server.setPose(MARKER_NAME, pose)
+    def _check_frame(self, frame_id):
+        if frame_id not in WORLD_FRAMES:
+            self.get_logger().warn(f"target frame '{frame_id}' ignored; treating the target as base_link coordinates")
+
+    def _on_point_topic(self, msg: PointStamped):
+        self._check_frame(msg.header.frame_id)
+        T = np.eye(4)
+        T[:3, :3] = R_DOWN
+        T[:3, 3] = (msg.point.x, msg.point.y, msg.point.z)
+        self._goto_and_show(T)
+
+    def _on_pose_topic(self, msg: PoseStamped):
+        self._check_frame(msg.header.frame_id)
+        self._goto_and_show(pose_msg_to_matrix(msg.pose))
+
+    def _goto_and_show(self, T):
+        ok = self.solve_and_move(T)
+        self.server.setPose(MARKER_NAME, self._pose_msg(T))
         self._set_marker_color(ok)
         self.server.applyChanges()
 
     def _on_marker_feedback(self, fb: InteractiveMarkerFeedback):
-        p = fb.pose.position
+        T = pose_msg_to_matrix(fb.pose)
         if fb.event_type == InteractiveMarkerFeedback.POSE_UPDATE:
             # While dragging: follow live, but at most ~7 times/second
             if not self.get_parameter("follow_while_dragging").value:
@@ -100,22 +141,20 @@ class IKNode(Node):
             if now - self._last_drag_solve < 0.15:
                 return
             self._last_drag_solve = now
-            self.solve_and_move(p.x, p.y, p.z, quiet=True)
+            self.solve_and_move(T, quiet=True)
         elif fb.event_type == InteractiveMarkerFeedback.MOUSE_UP:
-            ok = self.solve_and_move(p.x, p.y, p.z)
+            ok = self.solve_and_move(T)
             self._set_marker_color(ok)
             self.server.applyChanges()
 
     # ------------------------------------------------------------------ core
-    def solve_and_move(self, x, y, z, quiet=False) -> bool:
-        pitch = None if self.get_parameter("auto_pitch").value else math.radians(
-            self.get_parameter("pitch_deg").value
-        )
-        res = inverse_kinematics(x, y, z, pitch=pitch, elbow_up=self.get_parameter("elbow_up").value)
-
+    def solve_and_move(self, T, quiet=False) -> bool:
+        res = inverse_kinematics(T, seed=self.current_q)
+        x, y, z = T[:3, 3]
+        rpy = ", ".join(f"{math.degrees(a):.0f}" for a in matrix_to_rpy(T[:3, :3]))
         if not res.success:
             if not quiet or self._last_reachable is not False:
-                self.get_logger().warn(f"target ({x:.3f}, {y:.3f}, {z:.3f}) -> {res.message}")
+                self.get_logger().warn(f"target ({x:.3f}, {y:.3f}, {z:.3f}) rpy=({rpy}) -> {res.message}")
             self._last_reachable = False
             return False
 
@@ -126,44 +165,53 @@ class IKNode(Node):
         self.traj_pub.publish(single_point_trajectory(res.joints, seconds))
 
         if not quiet:
-            degs = ", ".join(f"{n}={math.degrees(a):6.1f}" for n, a in zip(JOINT_NAMES, res.joints))
-            self.get_logger().info(
-                f"target ({x:.3f}, {y:.3f}, {z:.3f}) pitch={math.degrees(res.pitch):.0f}deg -> [{degs}] in {seconds:.1f}s"
-            )
+            degs = ", ".join(f"{math.degrees(a):6.1f}" for a in res.joints)
+            self.get_logger().info(f"target ({x:.3f}, {y:.3f}, {z:.3f}) rpy=({rpy}) -> [{degs}] in {seconds:.1f}s")
         return True
 
     # ------------------------------------------------------------------ marker
-    def _make_marker(self, position: Point, reachable: bool):
+    @staticmethod
+    def _pose_msg(T) -> Pose:
+        p = Pose()
+        p.position.x, p.position.y, p.position.z = (float(v) for v in T[:3, 3])
+        p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w = matrix_to_quat(T[:3, :3])
+        return p
+
+    def _make_marker(self, T):
         im = InteractiveMarker()
         im.header.frame_id = "base_link"
         im.name = MARKER_NAME
-        im.description = "IK target (drag me)"
-        im.scale = 0.12
-        im.pose.position = position
-        im.pose.orientation.w = 1.0
+        im.description = "IK target (drag / rotate me)"
+        im.scale = 0.15
+        im.pose = self._pose_msg(T)
 
-        # A sphere you can drag freely in 3D
-        sphere = Marker()
-        sphere.type = Marker.SPHERE
-        sphere.scale.x = sphere.scale.y = sphere.scale.z = 0.035
-        self._color(sphere, reachable)
+        # A small gripper-direction arrow you can also drag freely in 3D
+        arrow = Marker()
+        arrow.type = Marker.ARROW
+        arrow.scale.x, arrow.scale.y, arrow.scale.z = 0.06, 0.012, 0.012
+        # the arrow points along marker X; turn it to show the gripper's approach (+Z)
+        arrow.pose.orientation.y, arrow.pose.orientation.w = -math.sqrt(0.5), math.sqrt(0.5)
+        arrow.pose.position.z = -0.06
+        self._color(arrow, True)
         ball = InteractiveMarkerControl()
         ball.always_visible = True
         ball.interaction_mode = InteractiveMarkerControl.MOVE_3D
-        ball.markers.append(sphere)
+        ball.markers.append(arrow)
         im.controls.append(ball)
 
-        # Arrows that move along exactly one axis each (easier than free 3D)
+        # One arrow (move) and one ring (rotate) per axis
         for name, (w, ax, ay, az) in {
-            "move_x": (1.0, 1.0, 0.0, 0.0),
-            "move_y": (1.0, 0.0, 0.0, 1.0),  # quaternion that rotates X onto Y
-            "move_z": (1.0, 0.0, 1.0, 0.0),  # quaternion that rotates X onto Z
+            "x": (1.0, 1.0, 0.0, 0.0),
+            "y": (1.0, 0.0, 0.0, 1.0),  # quaternion that rotates X onto Y
+            "z": (1.0, 0.0, 1.0, 0.0),  # quaternion that rotates X onto Z
         }.items():
-            c = InteractiveMarkerControl()
-            c.name = name
-            c.orientation.w, c.orientation.x, c.orientation.y, c.orientation.z = w, ax, ay, az
-            c.interaction_mode = InteractiveMarkerControl.MOVE_AXIS
-            im.controls.append(c)
+            for mode, prefix in ((InteractiveMarkerControl.MOVE_AXIS, "move_"),
+                                 (InteractiveMarkerControl.ROTATE_AXIS, "rotate_")):
+                c = InteractiveMarkerControl()
+                c.name = prefix + name
+                c.orientation.w, c.orientation.x, c.orientation.y, c.orientation.z = w, ax, ay, az
+                c.interaction_mode = mode
+                im.controls.append(c)
 
         self.server.insert(im, feedback_callback=self._on_marker_feedback)
         self.server.applyChanges()

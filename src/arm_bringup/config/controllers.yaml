@@ -3,15 +3,20 @@
 # controller_manager loads these "controllers" (small real-time programs):
 #  - joint_state_broadcaster: reads every joint and publishes /joint_states
 #  - arm_controller: takes a JointTrajectory (list of timed joint targets)
-#    on /arm_controller/joint_trajectory and smoothly drives the joints there.
+#    on /arm_controller/joint_trajectory and smoothly drives the 6 arm joints.
+#  - gripper_controller: same idea for the two fingers, but it outputs FORCE
+#    through a PID, so a closed gripper squeezes an object with a limited force.
 controller_manager:
   ros__parameters:
-    update_rate: 100  # Hz
+    update_rate: 200  # Hz
 
     joint_state_broadcaster:
       type: joint_state_broadcaster/JointStateBroadcaster
 
     arm_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
+
+    gripper_controller:
       type: joint_trajectory_controller/JointTrajectoryController
 
 arm_controller:
@@ -22,6 +27,7 @@ arm_controller:
       - joint3
       - joint4
       - joint5
+      - joint6
     command_interfaces:
       - position
     state_interfaces:
@@ -33,3 +39,26 @@ arm_controller:
     constraints:
       stopped_velocity_tolerance: 0.05
       goal_time: 0.0
+
+gripper_controller:
+  ros__parameters:
+    joints:
+      - left_finger_joint
+      - right_finger_joint
+    command_interfaces:
+      - effort
+    state_interfaces:
+      - position
+      - velocity
+    state_publish_rate: 50.0
+    allow_partial_joints_goal: false
+    # effort = p * (target - position) + d * (target_vel - velocity)
+    # Closing on a 4 cm block leaves a 2 cm error per finger -> 600 * 0.02 = 12 N squeeze.
+    gains:
+      left_finger_joint:  {p: 600.0, i: 0.0, d: 15.0, i_clamp: 0.0}
+      right_finger_joint: {p: 600.0, i: 0.0, d: 15.0, i_clamp: 0.0}
+    constraints:
+      stopped_velocity_tolerance: 1.0
+      goal_time: 0.0
+      left_finger_joint:  {trajectory: 0.0, goal: 0.0}
+      right_finger_joint: {trajectory: 0.0, goal: 0.0}

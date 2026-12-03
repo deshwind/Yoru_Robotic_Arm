@@ -1,15 +1,16 @@
 /*
- * Shared by both web UIs: talks to the web_control node and draws the arm.
- * No libraries, no build step. Everything hangs off window.Arm.
+ * Arm Studio shared code: talks to the web_control node and draws the robot
+ * in WebGL. No libraries, no build step. Everything hangs off window.Arm.
+ *
+ * The 3D view is built from /api/robot (the URDF, parsed by web_control) and
+ * the same meshes Gazebo uses (/meshes/*.json, made by make_meshes.py), so
+ * what you see here matches the simulation.
  */
 (function () {
   "use strict";
 
   const D2R = Math.PI / 180;
   const R2D = 180 / Math.PI;
-
-  // Defaults; replaced by the real numbers from /api/state on first poll.
-  let GEOM = { base_height: 0.05, turret_height: 0.1, L1: 0.25, L2: 0.2, wrist_len: 0.05, gripper_len: 0.05 };
 
   // ---------------------------------------------------------------- API ----
   async function getJSON(url, opts) {
@@ -18,14 +19,19 @@
     if (!res.ok && body.ok === undefined) body.ok = false;
     return body;
   }
+  const post = (url, body) => getJSON(url, { method: "POST", body: JSON.stringify(body || {}) });
 
   const api = {
     state: () => getJSON("/api/state"),
     topics: () => getJSON("/api/topics"),
-    pose: (p) => getJSON("/api/pose", { method: "POST", body: JSON.stringify(p) }),
-    joints: (positions, speed) =>
-      getJSON("/api/joints", { method: "POST", body: JSON.stringify({ positions, speed }) }),
-    stop: () => getJSON("/api/stop", { method: "POST", body: "{}" }),
+    robot: () => getJSON("/api/robot"),
+    pose: (p) => post("/api/pose", p),
+    joints: (positions, speed) => post("/api/joints", { positions, speed }),
+    gripper: (body) => post("/api/gripper", body),
+    home: () => post("/api/home"),
+    stop: () => post("/api/stop"),
+    resetBlocks: () => post("/api/reset_blocks"),
+    demo: (action) => post("/api/demo", { action }),
   };
 
   /** Poll /api/state forever; cb(state | null on error). */
@@ -35,9 +41,7 @@
       while (alive) {
         const t0 = performance.now();
         try {
-          const s = await api.state();
-          if (s.geometry) GEOM = s.geometry;
-          cb(s);
+          cb(await api.state());
         } catch (e) {
           cb(null);
         }
@@ -75,191 +79,376 @@
     };
   }
 
-  // --------------------------------------------------------- kinematics ----
-  /** Joint angles (DEGREES) -> 3D points of the arm + gripper frame. */
-  function chain(qDeg) {
-    const [q1, q2, q3, q4, q5] = qDeg.map((v) => v * D2R);
-    const G = GEOM;
-    const a2 = q2, a3 = q2 + q3, a4 = q2 + q3 + q4;
-    const rz = [[0, 0], [0, G.base_height], [0, G.base_height + G.turret_height]];
-    const step = (len, a) => {
-      const [r, z] = rz[rz.length - 1];
-      rz.push([r + len * Math.sin(a), z + len * Math.cos(a)]);
-    };
-    step(G.L1, a2); // elbow
-    step(G.L2, a3); // wrist pitch
-    step(G.wrist_len, a4); // wrist roll
-    step(G.gripper_len, a4); // tool0
-    const c = Math.cos(q1), s = Math.sin(q1);
-    const pts = rz.map(([r, z]) => [r * c, r * s, z]);
-    // gripper frame: d = approach axis, side/up = rotated by roll
-    const d = [Math.sin(a4) * c, Math.sin(a4) * s, Math.cos(a4)];
-    const u = [-s, c, 0];
-    const v = cross(d, u);
-    const side = add(scale(u, Math.cos(q5)), scale(v, Math.sin(q5)));
-    const up = cross(d, side);
-    return { pts, d, side, up };
+  // -------------------------------------------------------- 4x4 matrices ----
+  // Column-major Float32Arrays, like WebGL expects.
+  const M = {
+    ident() {
+      const m = new Float32Array(16);
+      m[0] = m[5] = m[10] = m[15] = 1;
+      return m;
+    },
+    mul(a, b) {
+      const o = new Float32Array(16);
+      for (let c = 0; c < 4; c++)
+        for (let r = 0; r < 4; r++) {
+          let s = 0;
+          for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k];
+          o[c * 4 + r] = s;
+        }
+      return o;
+    },
+    fromR(R, t = [0, 0, 0]) { // R: row-major 3x3 array of arrays
+      const m = M.ident();
+      for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) m[c * 4 + r] = R[r][c];
+      m[12] = t[0]; m[13] = t[1]; m[14] = t[2];
+      return m;
+    },
+    translate(t) { return M.fromR([[1, 0, 0], [0, 1, 0], [0, 0, 1]], t); },
+    scale(s) {
+      const m = M.ident();
+      m[0] = s[0]; m[5] = s[1]; m[10] = s[2];
+      return m;
+    },
+    axisAngle(a, ang) {
+      const [x, y, z] = a, c = Math.cos(ang), s = Math.sin(ang), C = 1 - c;
+      return M.fromR([
+        [c + x * x * C, x * y * C - z * s, x * z * C + y * s],
+        [y * x * C + z * s, c + y * y * C, y * z * C - x * s],
+        [z * x * C - y * s, z * y * C + x * s, c + z * z * C],
+      ]);
+    },
+    rpy([r, p, y]) { // URDF convention: R = Rz(y) Ry(p) Rx(r)
+      return M.mul(M.axisAngle([0, 0, 1], y), M.mul(M.axisAngle([0, 1, 0], p), M.axisAngle([1, 0, 0], r)));
+    },
+    quat([x, y, z, w]) {
+      return M.fromR([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+      ]);
+    },
+    perspective(fovy, aspect, near, far) {
+      const f = 1 / Math.tan(fovy / 2), m = new Float32Array(16);
+      m[0] = f / aspect; m[5] = f;
+      m[10] = (far + near) / (near - far); m[11] = -1;
+      m[14] = (2 * far * near) / (near - far);
+      return m;
+    },
+    lookAt(eye, at, up) {
+      const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+      const norm = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
+      const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+      const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+      const z = norm(sub(eye, at)), x = norm(cross(up, z)), y = cross(z, x);
+      const m = M.ident();
+      m[0] = x[0]; m[4] = x[1]; m[8] = x[2];
+      m[1] = y[0]; m[5] = y[1]; m[9] = y[2];
+      m[2] = z[0]; m[6] = z[1]; m[10] = z[2];
+      m[12] = -dot(x, eye); m[13] = -dot(y, eye); m[14] = -dot(z, eye);
+      return m;
+    },
+  };
+
+  // ---------------------------------------------------------- primitives ----
+  function boxMesh() { // unit cube centred on the origin
+    const P = [], N = [], I = [];
+    const faces = [
+      [[1, 0, 0], [[1, -1, -1], [1, 1, -1], [1, 1, 1], [1, -1, 1]]],
+      [[-1, 0, 0], [[-1, 1, -1], [-1, -1, -1], [-1, -1, 1], [-1, 1, 1]]],
+      [[0, 1, 0], [[1, 1, -1], [-1, 1, -1], [-1, 1, 1], [1, 1, 1]]],
+      [[0, -1, 0], [[-1, -1, -1], [1, -1, -1], [1, -1, 1], [-1, -1, 1]]],
+      [[0, 0, 1], [[-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]],
+      [[0, 0, -1], [[-1, 1, -1], [1, 1, -1], [1, -1, -1], [-1, -1, -1]]],
+    ];
+    for (const [n, quad] of faces) {
+      const b = P.length / 3;
+      for (const v of quad) { P.push(v[0] / 2, v[1] / 2, v[2] / 2); N.push(...n); }
+      I.push(b, b + 1, b + 2, b, b + 2, b + 3);
+    }
+    return { positions: P, normals: N, indices: I };
   }
 
-  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-  const scale = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
-  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  function cylinderMesh(seg = 32) { // radius 1, length 1 along Z, centred
+    const P = [], N = [], I = [];
+    for (let i = 0; i <= seg; i++) {
+      const a = (i / seg) * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a);
+      P.push(c, s, -0.5, c, s, 0.5);
+      N.push(c, s, 0, c, s, 0);
+      if (i < seg) { const b = i * 2; I.push(b, b + 2, b + 3, b, b + 3, b + 1); }
+    }
+    for (const z of [-0.5, 0.5]) {
+      const ctr = P.length / 3;
+      P.push(0, 0, z); N.push(0, 0, Math.sign(z));
+      for (let i = 0; i <= seg; i++) {
+        const a = (i / seg) * 2 * Math.PI;
+        P.push(Math.cos(a), Math.sin(a), z); N.push(0, 0, Math.sign(z));
+        if (i < seg) z > 0 ? I.push(ctr, ctr + 1 + i, ctr + 2 + i) : I.push(ctr, ctr + 2 + i, ctr + 1 + i);
+      }
+    }
+    return { positions: P, normals: N, indices: I };
+  }
 
   // ------------------------------------------------------------- viewer ----
+  const VS = `
+    attribute vec3 aPos; attribute vec3 aNor;
+    uniform mat4 uModel; uniform mat4 uVP;
+    varying vec3 vNor; varying vec3 vWorld;
+    void main() {
+      vec4 w = uModel * vec4(aPos, 1.0);
+      vWorld = w.xyz;
+      vNor = (uModel * vec4(aNor, 0.0)).xyz;
+      gl_Position = uVP * w;
+    }`;
+  const FS = `
+    precision mediump float;
+    uniform vec4 uColor; uniform vec3 uLight; uniform vec3 uEye; uniform float uUnlit;
+    varying vec3 vNor; varying vec3 vWorld;
+    void main() {
+      if (uUnlit > 0.5) { gl_FragColor = uColor; return; }
+      vec3 n = normalize(vNor);
+      vec3 v = normalize(uEye - vWorld);
+      if (dot(n, v) < 0.0) n = -n;
+      float diff = max(dot(n, uLight), 0.0);
+      float fill = max(dot(n, normalize(vec3(-0.5, 0.6, 0.35))), 0.0);
+      vec3 h = normalize(uLight + v);
+      float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22;
+      vec3 c = uColor.rgb * (0.36 + 0.58 * diff + 0.16 * fill) + spec;
+      gl_FragColor = vec4(c, uColor.a);
+    }`;
+
   /**
-   * Minimal orthographic 3D view on a <canvas>. Drag to orbit, wheel to zoom.
-   * theme: {bg, grid, link, linkEdge, joint, gripper, ghost, bad, x, y, z, text}
+   * WebGL view of the robot + blocks. Drag = orbit, Shift/right-drag = pan, wheel = zoom.
+   * theme: {bg, grid, ghost, bad} colours as [r, g, b] 0..1
    */
-  class Viewer {
+  class Viewer3D {
     constructor(canvas, theme) {
       this.c = canvas;
-      this.ctx = canvas.getContext("2d");
       this.t = theme;
-      this.az = -0.65;
-      this.el = 0.42;
-      this.zoom = 1;
-      this.q = null;
-      this.ghost = null;
-      this.ghostBad = false;
-      let drag = null;
-      canvas.style.touchAction = "none";
-      canvas.addEventListener("pointerdown", (e) => {
-        drag = { x: e.clientX, y: e.clientY, az: this.az, el: this.el };
-        canvas.setPointerCapture(e.pointerId);
-      });
-      canvas.addEventListener("pointermove", (e) => {
-        if (!drag) return;
-        this.az = drag.az - (e.clientX - drag.x) * 0.008;
-        this.el = Math.max(-0.1, Math.min(1.5, drag.el + (e.clientY - drag.y) * 0.008));
-        this.draw();
-      });
-      canvas.addEventListener("pointerup", () => (drag = null));
-      canvas.addEventListener("wheel", (e) => {
-        e.preventDefault();
-        this.zoom = Math.max(0.4, Math.min(3, this.zoom * Math.exp(-e.deltaY * 0.001)));
-        this.draw();
-      }, { passive: false });
+      const gl = (this.gl = canvas.getContext("webgl", { antialias: true }));
+      if (!gl) throw new Error("WebGL not available");
+      const sh = (type, src) => {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+        return s;
+      };
+      const prog = (this.prog = gl.createProgram());
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+      gl.linkProgram(prog);
+      this.loc = {};
+      for (const n of ["aPos", "aNor"]) this.loc[n] = gl.getAttribLocation(prog, n);
+      for (const n of ["uModel", "uVP", "uColor", "uLight", "uEye", "uUnlit"]) this.loc[n] = gl.getUniformLocation(prog, n);
+      this.box = this.upload(boxMesh());
+      this.cyl = this.upload(cylinderMesh());
+      this.grid = this.makeGrid();
+      this.meshes = {}; // url -> [{buf, color}]
+      this.robot = null;
+      this.state = { joints: {}, ghost: null, ghostBad: false, blocks: [], baseT: M.translate([0, 0, 0.75]) };
+      this.view = { az: -0.75, el: 0.42, dist: 1.9, target: [0.2, 0, 0.82] };
+      this.home = { ...this.view, target: [...this.view.target] };
+      this.attachMouse();
       new ResizeObserver(() => this.resize()).observe(canvas);
       this.resize();
     }
 
-    resize() {
-      const dpr = window.devicePixelRatio || 1;
-      const r = this.c.getBoundingClientRect();
-      this.w = r.width;
-      this.h = r.height;
-      this.c.width = Math.round(r.width * dpr);
-      this.c.height = Math.round(r.height * dpr);
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.draw();
+    upload(m) {
+      const gl = this.gl;
+      const mk = (data, target, T) => { const b = gl.createBuffer(); gl.bindBuffer(target, b); gl.bufferData(target, new T(data), gl.STATIC_DRAW); return b; };
+      return {
+        pos: mk(m.positions, gl.ARRAY_BUFFER, Float32Array),
+        nor: mk(m.normals, gl.ARRAY_BUFFER, Float32Array),
+        idx: mk(m.indices, gl.ELEMENT_ARRAY_BUFFER, Uint16Array),
+        count: m.indices.length,
+      };
     }
 
-    set(q, ghost, ghostBad) {
-      this.q = q;
-      this.ghost = ghost || null;
-      this.ghostBad = !!ghostBad;
-      this.draw();
-    }
-
-    P(p) {
-      const ca = Math.cos(this.az), sa = Math.sin(this.az);
-      const ce = Math.cos(this.el), se = Math.sin(this.el);
-      const x1 = p[0] * ca - p[1] * sa;
-      const depth = p[0] * sa + p[1] * ca;
-      const z = p[2] - 0.22;
-      const k = Math.min(this.w, this.h) * 1.25 * this.zoom;
-      return [this.w / 2 + x1 * k, this.h * 0.55 - (z * ce + depth * se) * k];
-    }
-
-    line(a, b, color, width, dash) {
-      const ctx = this.ctx, A = this.P(a), B = this.P(b);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = width;
-      ctx.setLineDash(dash || []);
-      ctx.beginPath();
-      ctx.moveTo(A[0], A[1]);
-      ctx.lineTo(B[0], B[1]);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-
-    dot(p, r, fill, stroke) {
-      const ctx = this.ctx, A = this.P(p);
-      ctx.beginPath();
-      ctx.arc(A[0], A[1], r, 0, Math.PI * 2);
-      ctx.fillStyle = fill;
-      ctx.fill();
-      if (stroke) {
-        ctx.strokeStyle = stroke;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+    makeGrid() {
+      const P = [];
+      for (let i = -15; i <= 15; i++) {
+        const v = i * 0.1;
+        P.push(v, -1.5, 0, v, 1.5, 0, -1.5, v, 0, 1.5, v, 0);
       }
+      const gl = this.gl;
+      const pos = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pos); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P), gl.STATIC_DRAW);
+      const nor = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, nor); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(P.length), gl.STATIC_DRAW);
+      return { pos, nor, count: P.length / 3 };
     }
 
-    drawArm(q, ghost) {
-      const t = this.t;
-      const { pts, d, side, up } = chain(q);
-      const k = Math.min(this.w, this.h) / 420 * this.zoom;
-      const linkColor = ghost ? (this.ghostBad ? t.bad : t.ghost) : t.link;
-      const dash = ghost ? [6, 5] : null;
-      const widths = [22, 14, 12, 10, 7, 4];
-      if (!ghost) {
-        // base plate
-        this.ctx.fillStyle = t.linkEdge;
-        this.ctx.beginPath();
-        for (let i = 0; i <= 32; i++) {
-          const a = (i / 32) * Math.PI * 2;
-          const A = this.P([0.07 * Math.cos(a), 0.07 * Math.sin(a), 0]);
-          i ? this.ctx.lineTo(A[0], A[1]) : this.ctx.moveTo(A[0], A[1]);
+    /** Fetch the robot description and its meshes (retries until web_control has them). */
+    async load() {
+      let robot;
+      for (;;) {
+        robot = await api.robot().catch(() => null);
+        if (robot && robot.joints) break;
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+      const urls = new Set();
+      for (const vis of Object.values(robot.links)) for (const v of vis) if (v.mesh) urls.add(v.mesh);
+      await Promise.all([...urls].map(async (u) => {
+        const parts = await (await fetch(u)).json();
+        this.meshes[u] = parts.map((p) => ({ buf: this.upload(p), color: p.color }));
+      }));
+      const children = new Set(robot.joints.map((j) => j.child));
+      robot.root = Object.keys(robot.links).find((l) => !children.has(l)) || "world";
+      robot.byParent = {};
+      for (const j of robot.joints) (robot.byParent[j.parent] = robot.byParent[j.parent] || []).push(j);
+      this.robot = robot;
+      this.state.baseT = this.linkPoses({}).base_link || this.state.baseT;
+      this.draw();
+    }
+
+    /** Forward kinematics over the URDF tree: {jointName: value} -> {link: 4x4}. */
+    linkPoses(values) {
+      const out = {}, r = this.robot;
+      const walk = (link, T) => {
+        out[link] = T;
+        for (const j of r.byParent[link] || []) {
+          let Tj = M.mul(T, M.mul(M.translate(j.xyz), M.rpy(j.rpy)));
+          const q = values[j.name] || 0;
+          if (j.type === "revolute" || j.type === "continuous") Tj = M.mul(Tj, M.axisAngle(j.axis, q));
+          else if (j.type === "prismatic") Tj = M.mul(Tj, M.translate(j.axis.map((a) => a * q)));
+          walk(j.child, Tj);
         }
-        this.ctx.fill();
-      }
-      for (let i = 0; i < 5; i++) {
-        if (!ghost) this.line(pts[i], pts[i + 1], t.linkEdge, (widths[i] + 3) * k);
-        this.line(pts[i], pts[i + 1], linkColor, (ghost ? 2 : widths[i]) * k, dash);
-      }
-      // gripper: palm across `side`, two fingers along the approach axis
-      const roll = pts[5], tip = pts[6];
-      const g = (p, s) => add(p, scale(side, s));
-      const gc = ghost ? linkColor : t.gripper;
-      const gw = (ghost ? 2 : 4) * k;
-      this.line(g(roll, -0.025), g(roll, 0.025), gc, gw, dash);
-      this.line(g(roll, -0.025), g(tip, -0.014), gc, gw, dash);
-      this.line(g(roll, 0.025), g(tip, 0.014), gc, gw, dash);
-      if (!ghost) {
-        for (let i = 1; i <= 5; i++) this.dot(pts[i], 4.5 * k, t.joint, t.linkEdge);
-        // tool frame: approach (z, blue), side (y, green), up (x, red)
-        const L = 0.07;
-        this.line(tip, add(tip, scale(d, L)), t.z, 2.5);
-        this.line(tip, add(tip, scale(side, L)), t.y, 2.5);
-        this.line(tip, add(tip, scale(up, L)), t.x, 2.5);
+      };
+      walk(r.root, M.ident());
+      return out;
+    }
+
+    set(s) {
+      Object.assign(this.state, s);
+      this.draw();
+    }
+
+    attachMouse() {
+      const c = this.c;
+      let drag = null;
+      c.style.touchAction = "none";
+      c.addEventListener("pointerdown", (e) => {
+        drag = { x: e.clientX, y: e.clientY, view: { ...this.view, target: [...this.view.target] }, pan: e.shiftKey || e.button === 2 };
+        c.setPointerCapture(e.pointerId);
+      });
+      c.addEventListener("contextmenu", (e) => e.preventDefault());
+      c.addEventListener("pointermove", (e) => {
+        if (!drag) return;
+        const dx = e.clientX - drag.x, dy = e.clientY - drag.y, v = drag.view;
+        if (drag.pan) {
+          const k = v.dist * 0.0012, s = Math.sin(v.az), co = Math.cos(v.az);
+          this.view.target = [v.target[0] + (dx * s + dy * co * Math.sin(v.el)) * k,
+                              v.target[1] + (-dx * co + dy * s * Math.sin(v.el)) * k,
+                              v.target[2] + dy * Math.cos(v.el) * k];
+        } else {
+          this.view.az = v.az - dx * 0.008;
+          this.view.el = Math.max(-0.2, Math.min(1.5, v.el + dy * 0.008));
+        }
+        this.draw();
+      });
+      c.addEventListener("pointerup", () => (drag = null));
+      c.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        this.view.dist = Math.max(0.4, Math.min(6, this.view.dist * Math.exp(e.deltaY * 0.001)));
+        this.draw();
+      }, { passive: false });
+    }
+
+    resetView() {
+      this.view = { ...this.home, target: [...this.home.target] };
+      this.draw();
+    }
+
+    resize() {
+      const dpr = window.devicePixelRatio || 1, r = this.c.getBoundingClientRect();
+      this.c.width = Math.max(1, Math.round(r.width * dpr));
+      this.c.height = Math.max(1, Math.round(r.height * dpr));
+      this.draw();
+    }
+
+    drawBuf(buf, model, color, alpha = 1, mode) {
+      const gl = this.gl, L = this.loc;
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf.pos);
+      gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf.nor);
+      gl.vertexAttribPointer(L.aNor, 3, gl.FLOAT, false, 0, 0);
+      gl.uniformMatrix4fv(L.uModel, false, model);
+      gl.uniform4f(L.uColor, color[0], color[1], color[2], alpha);
+      if (mode !== undefined) return gl.drawArrays(mode, 0, buf.count);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf.idx);
+      gl.drawElements(gl.TRIANGLES, buf.count, gl.UNSIGNED_SHORT, 0);
+    }
+
+    drawRobot(values, tint, alpha, skip = () => false) {
+      const poses = this.linkPoses(values);
+      for (const [link, visuals] of Object.entries(this.robot.links)) {
+        if (skip(link)) continue;
+        for (const v of visuals) {
+          const T = M.mul(poses[link], M.mul(M.translate(v.xyz), M.rpy(v.rpy)));
+          if (v.mesh && this.meshes[v.mesh]) {
+            for (const p of this.meshes[v.mesh]) this.drawBuf(p.buf, T, tint || p.color, alpha);
+          } else if (v.box) {
+            this.drawBuf(this.box, M.mul(T, M.scale(v.box)), tint || [0.7, 0.7, 0.7], alpha);
+          } else if (v.cylinder) {
+            const [r, l] = v.cylinder;
+            this.drawBuf(this.cyl, M.mul(T, M.scale([r, r, l])), tint || [0.7, 0.7, 0.7], alpha);
+          }
+        }
       }
     }
 
     draw() {
-      const ctx = this.ctx, t = this.t;
-      if (!this.w) return;
-      ctx.fillStyle = t.bg;
-      ctx.fillRect(0, 0, this.w, this.h);
-      for (let i = -5; i <= 5; i++) {
-        const v = i * 0.1, strong = i === 0;
-        this.line([v, -0.5, 0], [v, 0.5, 0], t.grid, strong ? 1.2 : 0.7);
-        this.line([-0.5, v, 0], [0.5, v, 0], t.grid, strong ? 1.2 : 0.7);
+      const gl = this.gl, L = this.loc, t = this.t, v = this.view;
+      if (!gl) return;
+      gl.viewport(0, 0, this.c.width, this.c.height);
+      gl.clearColor(t.bg[0], t.bg[1], t.bg[2], 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.useProgram(this.prog);
+      gl.enableVertexAttribArray(L.aPos);
+      gl.enableVertexAttribArray(L.aNor);
+      const eye = [
+        v.target[0] + v.dist * Math.cos(v.el) * Math.cos(v.az),
+        v.target[1] + v.dist * Math.cos(v.el) * Math.sin(v.az),
+        v.target[2] + v.dist * Math.sin(v.el),
+      ];
+      const VP = M.mul(M.perspective(38 * D2R, this.c.width / this.c.height, 0.02, 30), M.lookAt(eye, v.target, [0, 0, 1]));
+      gl.uniformMatrix4fv(L.uVP, false, VP);
+      gl.uniform3fv(L.uEye, eye);
+      const lt = [0.35, -0.45, 0.82], ll = Math.hypot(...lt);
+      gl.uniform3f(L.uLight, lt[0] / ll, lt[1] / ll, lt[2] / ll);
+
+      gl.uniform1f(L.uUnlit, 1);
+      this.drawBuf(this.grid, M.ident(), t.grid, 1, gl.LINES);
+      gl.uniform1f(L.uUnlit, 0);
+      if (!this.robot) return;
+
+      const s = this.state;
+      this.drawRobot(s.joints, null, 1);
+      for (const b of s.blocks || []) {
+        const T = M.mul(s.baseT, M.mul(M.translate([b.x, b.y, b.z]), M.mul(M.quat(b.q), M.scale([0.04, 0.04, 0.04]))));
+        this.drawBuf(this.box, T, b.color);
       }
-      this.line([0, 0, 0], [0.12, 0, 0], t.x, 2);
-      this.line([0, 0, 0], [0, 0.12, 0], t.y, 2);
-      if (this.ghost) this.drawArm(this.ghost, true);
-      if (this.q) this.drawArm(this.q, false);
-      else {
-        ctx.fillStyle = t.text;
-        ctx.font = "13px system-ui, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("waiting for /joint_states...", this.w / 2, this.h / 2);
+      if (s.ghost) {
+        // see-through copy of the arm at the target joint angles
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.depthMask(false);
+        this.drawRobot({ ...s.joints, ...s.ghost }, s.ghostBad ? t.bad : t.ghost, 0.28,
+          (l) => l === "table" || l === "world" || l === "base_link");
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
       }
     }
   }
 
   const fmt = (v, digits = 1) => (v === null || v === undefined || isNaN(v) ? "--" : Number(v).toFixed(digits));
 
-  window.Arm = { api, poll, streamer, chain, Viewer, fmt, D2R, R2D };
+  /** {joint1: rad, ...} from the degree list in /api/state (+ finger position in metres). */
+  function jointMap(names, degs, fingers) {
+    const m = {};
+    if (degs) names.forEach((n, i) => (m[n] = degs[i] * D2R));
+    if (fingers !== undefined && fingers !== null) m.left_finger_joint = m.right_finger_joint = fingers;
+    return m;
+  }
+
+  window.Arm = { api, poll, streamer, Viewer3D, M, fmt, jointMap, D2R, R2D };
 })();

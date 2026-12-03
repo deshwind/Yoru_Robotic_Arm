@@ -15,36 +15,38 @@ import rclpy
 from rclpy.node import Node
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-from arm_control.kinematics import JOINT_NAMES, inverse_kinematics
+from arm_control.kinematics import JOINT_NAMES, home_joints, solve_pose
 from arm_control.ros_utils import TRAJECTORY_TOPIC, to_duration
 
 
 def main():
     rclpy.init()
     node = Node("draw_circle")
-    cx = node.declare_parameter("cx", 0.28).value
+    cx = node.declare_parameter("cx", 0.32).value
     cy = node.declare_parameter("cy", 0.0).value
     z = node.declare_parameter("z", 0.15).value
     radius = node.declare_parameter("radius", 0.08).value
     period = node.declare_parameter("period", 6.0).value  # seconds per lap
     laps = node.declare_parameter("laps", 2).value
-    pitch_deg = node.declare_parameter("pitch_deg", -90.0).value
+    pitch_deg = node.declare_parameter("pitch_deg", 0.0).value  # 0 = gripper pointing down
 
     steps_per_lap = 60
     traj = JointTrajectory()
     traj.joint_names = list(JOINT_NAMES)
     lead_in = 2.0  # time to travel from wherever the arm is to the circle start
+    seed = home_joints()  # each solution seeds the next, so the arm moves smoothly
 
     for i in range(steps_per_lap * laps + 1):
         angle = 2 * math.pi * i / steps_per_lap
         x = cx + radius * math.cos(angle)
         y = cy + radius * math.sin(angle)
-        res = inverse_kinematics(x, y, z, pitch=math.radians(pitch_deg))
+        res = solve_pose(x, y, z, pitch=math.radians(pitch_deg), seed=seed)
         if not res.success:
             node.get_logger().error(f"point {i} ({x:.3f}, {y:.3f}, {z:.3f}) unreachable: {res.message}")
             node.destroy_node()
             rclpy.shutdown()
             return 1
+        seed = res.joints
         pt = JointTrajectoryPoint()
         pt.positions = res.joints
         pt.time_from_start = to_duration(lead_in + period * i / steps_per_lap)

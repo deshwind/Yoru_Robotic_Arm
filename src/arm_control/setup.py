@@ -27,6 +27,8 @@ setup(
             "goto = arm_control.goto:main",
             "draw_circle = arm_control.draw_circle:main",
             "web_control = arm_control.web_control:main",
+            "pick_place = arm_control.pick_place:main",
+            "gripper = arm_control.gripper:main",
         ],
     },
 )
