@@ -1,0 +1,128 @@
+"""
+STEP 2/3 - full physics simulation in Gazebo, controlled through ros2_control.
+
+    ros2 launch arm_bringup gazebo.launch.py                 # Gazebo + RViz + IK marker
+    ros2 launch arm_bringup gazebo.launch.py sliders:=true   # + joint slider window
+    ros2 launch arm_bringup gazebo.launch.py gui:=false      # no Gazebo window (faster)
+
+What happens, in order:
+  1. robot_state_publisher publishes the URDF on /robot_description
+  2. Gazebo starts with an empty world
+  3. spawn_entity.py reads /robot_description and creates the arm in Gazebo.
+     The URDF's gazebo_ros2_control plugin starts a controller_manager.
+  4. Once spawned, two controllers are started:
+       joint_state_broadcaster  -> /joint_states
+       arm_controller           <- /arm_controller/joint_trajectory
+  5. ik_node (drag-the-marker IK) and RViz start.
+"""
+
+import os
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, RegisterEventHandler
+from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessExit
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+from launch_ros.actions import Node
+import xacro
+
+
+def robot_description_xml(xacro_file, controllers_file):
+    """
+    Run xacro and return the URDF as a string, WITHOUT XML comments.
+
+    Why strip comments? gazebo_ros2_control on Humble passes the URDF along as a
+    command-line parameter, and some characters inside comments (quotes etc.)
+    break its parser ("Couldn't parse parameter override rule").
+    """
+    doc = xacro.process_file(
+        xacro_file, mappings={"use_gazebo": "true", "controllers_file": controllers_file}
+    )
+
+    def strip(node):
+        for child in list(node.childNodes):
+            if child.nodeType == child.COMMENT_NODE:
+                node.removeChild(child)
+            else:
+                strip(child)
+
+    strip(doc)
+    return doc.toxml()
+
+
+def generate_launch_description():
+    desc_share = get_package_share_directory("arm_description")
+    bringup_share = get_package_share_directory("arm_bringup")
+    gazebo_share = get_package_share_directory("gazebo_ros")
+
+    xacro_file = os.path.join(desc_share, "urdf", "arm.urdf.xacro")
+    controllers = os.path.join(bringup_share, "config", "controllers.yaml")
+    rviz_config = os.path.join(desc_share, "rviz", "arm.rviz")
+
+    gui = LaunchConfiguration("gui")
+    rviz = LaunchConfiguration("rviz")
+    sliders = LaunchConfiguration("sliders")
+    ik = LaunchConfiguration("ik")
+
+    robot_description = robot_description_xml(xacro_file, controllers)
+    sim_time = {"use_sim_time": True}
+
+    robot_state_publisher = Node(
+        package="robot_state_publisher",
+        executable="robot_state_publisher",
+        parameters=[{"robot_description": robot_description}, sim_time],
+        output="screen",
+    )
+
+    gazebo = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource(os.path.join(gazebo_share, "launch", "gazebo.launch.py")),
+        launch_arguments={"gui": gui, "verbose": "false"}.items(),
+    )
+
+    spawn = Node(
+        package="gazebo_ros",
+        executable="spawn_entity.py",
+        arguments=["-topic", "robot_description", "-entity", "learn_arm"],
+        output="screen",
+    )
+
+    def spawner(name):
+        return Node(
+            package="controller_manager",
+            executable="spawner",
+            arguments=[name, "--controller-manager", "/controller_manager"],
+            output="screen",
+        )
+
+    jsb = spawner("joint_state_broadcaster")
+    arm = spawner("arm_controller")
+
+    ik_node = Node(
+        package="arm_control", executable="ik_node", parameters=[sim_time],
+        output="screen", condition=IfCondition(ik),
+    )
+    slider_node = Node(
+        package="arm_control", executable="joint_sliders",
+        parameters=[{"mode": "controller"}, sim_time],
+        output="screen", condition=IfCondition(sliders),
+    )
+    rviz_node = Node(
+        package="rviz2", executable="rviz2", arguments=["-d", rviz_config],
+        parameters=[sim_time], output="log", condition=IfCondition(rviz),
+    )
+
+    return LaunchDescription([
+        DeclareLaunchArgument("gui", default_value="true", description="Show the Gazebo window"),
+        DeclareLaunchArgument("rviz", default_value="true", description="Start RViz"),
+        DeclareLaunchArgument("sliders", default_value="false", description="Start the joint slider window"),
+        DeclareLaunchArgument("ik", default_value="true", description="Start the IK node"),
+        robot_state_publisher,
+        gazebo,
+        spawn,
+        # Start controllers only after the robot exists in Gazebo, one after the other
+        RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[jsb])),
+        RegisterEventHandler(OnProcessExit(target_action=jsb, on_exit=[arm])),
+        RegisterEventHandler(OnProcessExit(target_action=arm, on_exit=[ik_node, slider_node, rviz_node])),
+    ])

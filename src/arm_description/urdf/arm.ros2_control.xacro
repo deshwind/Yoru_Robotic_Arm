@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<!--
+  ros2_control description: tells ros2_control WHICH joints exist and HOW
+  they can be commanded (here: position) and read (position + velocity).
+
+  The <hardware> plugin is the bridge to the "real" robot. In simulation it
+  is Gazebo; on a real arm you'd swap this one plugin for your motor driver,
+  and everything above it (controllers, IK, ...) stays exactly the same.
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- Starting pose: a bent "ready" pose instead of pointing straight up -->
+  <xacro:macro name="arm_joint_interface" params="name lower upper initial">
+    <joint name="${name}">
+      <command_interface name="position">
+        <param name="min">${lower}</param>
+        <param name="max">${upper}</param>
+      </command_interface>
+      <state_interface name="position">
+        <param name="initial_value">${initial}</param>
+      </state_interface>
+      <state_interface name="velocity"/>
+    </joint>
+  </xacro:macro>
+
+  <ros2_control name="GazeboSystem" type="system">
+    <hardware>
+      <plugin>gazebo_ros2_control/GazeboSystem</plugin>
+    </hardware>
+    <xacro:arm_joint_interface name="joint1" lower="${-PI}" upper="${PI}" initial="0.0"/>
+    <xacro:arm_joint_interface name="joint2" lower="-1.7"   upper="1.7"   initial="0.0"/>
+    <xacro:arm_joint_interface name="joint3" lower="-2.4"   upper="2.4"   initial="0.0"/>
+    <xacro:arm_joint_interface name="joint4" lower="-2.0"   upper="2.0"   initial="0.0"/>
+    <xacro:arm_joint_interface name="joint5" lower="${-PI}" upper="${PI}" initial="0.0"/>
+  </ros2_control>
+
+</robot>

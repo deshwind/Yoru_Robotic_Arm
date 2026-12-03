@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<!-- Gazebo-specific bits: the ros2_control plugin and link colours. -->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <gazebo>
+    <plugin filename="libgazebo_ros2_control.so" name="gazebo_ros2_control">
+      <parameters>$(arg controllers_file)</parameters>
+    </plugin>
+  </gazebo>
+
+  <!-- RViz <material> colours are ignored by Gazebo, so set them again here -->
+  <gazebo reference="base_link"><material>Gazebo/DarkGrey</material></gazebo>
+  <gazebo reference="link1"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="link2"><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="link3"><material>Gazebo/Orange</material></gazebo>
+  <gazebo reference="link4"><material>Gazebo/Grey</material></gazebo>
+  <gazebo reference="link5"><material>Gazebo/DarkGrey</material></gazebo>
+
+</robot>

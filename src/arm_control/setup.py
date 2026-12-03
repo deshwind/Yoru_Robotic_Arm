@@ -1,0 +1,32 @@
+from glob import glob
+
+from setuptools import setup
+
+package_name = "arm_control"
+
+setup(
+    name=package_name,
+    version="0.1.0",
+    packages=[package_name],
+    data_files=[
+        ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
+        ("share/" + package_name, ["package.xml"]),
+        ("share/" + package_name + "/web", glob("web/*")),
+    ],
+    install_requires=["setuptools"],
+    zip_safe=True,
+    maintainer="desh",
+    maintainer_email="you@example.com",
+    description="Kinematics, IK node and control tools for learn_arm",
+    license="MIT",
+    tests_require=["pytest"],
+    entry_points={
+        "console_scripts": [
+            "ik_node = arm_control.ik_node:main",
+            "joint_sliders = arm_control.joint_sliders:main",
+            "goto = arm_control.goto:main",
+            "draw_circle = arm_control.draw_circle:main",
+            "web_control = arm_control.web_control:main",
+        ],
+    },
+)
