@@ -265,6 +265,7 @@
   .check .row { display: flex; gap: 6px; margin-top: 6px; }
   /* ---------- phones and tablets: stack the panels, bigger touch targets ---------- */
   @media (max-width: 860px) {
+    .hint3d { display: none; } /* no room next to the status box; the tour explains it */
     html, body { overflow: auto; height: auto; }
     body { grid-template-rows: auto auto; }
     .top { flex-wrap: wrap; height: auto; padding: 6px 8px; gap: 6px; }

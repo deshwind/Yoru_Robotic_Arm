@@ -3,6 +3,13 @@
 A 6-joint collaborative-style robot arm with a "smart" parallel gripper,
 simulated in ROS 2 Humble + Gazebo Classic, built as a learning project.
 
+![Yoru Arm: the browser app, holding an egg out to hand it over](docs/images/yoru_arm_app.jpg)
+
+| | | |
+|---|---|---|
+| ![The cobot](docs/images/cobot.jpg) | ![A tower it stacked](docs/images/tower.jpg) | ![Sorted by colour](docs/images/sorted.jpg) |
+| The arm and its smart gripper | "Build a tower" | "Sort by colour" |
+
 - **Flex sensors** on the finger pads measure how hard the gripper squeezes
 - **Force-controlled grip**: closes gently until it feels contact, then holds a chosen force
 - **Wrist depth camera** + geometry-based object detection
