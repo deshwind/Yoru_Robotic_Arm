@@ -34,6 +34,7 @@
       <finger_joint>right_finger_joint</finger_joint>
       <contact_steps>20</contact_steps>
       <release_distance>0.002</release_distance>
+      <grip_friction>1.0</grip_friction>
     </plugin>
   </gazebo>
 

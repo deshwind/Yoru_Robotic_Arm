@@ -121,14 +121,14 @@ def table_collision():
                 f'<geometry><box><size>{size[0]} {size[1]} {size[2]}</size></box></geometry>'
                 f'<surface><friction><ode><mu>0.8</mu><mu2>0.8</mu2></ode></friction></surface></collision>\n')
     cols = (col("top", (0.20, 0, -0.02), (1.0, 1.1, 0.04))
-            + col("tray_floor", (0.10, 0.38, 0.003), (0.16, 0.16, 0.006))
-            + col("tray_wall1", (0.10, 0.303, 0.0175), (0.16, 0.006, 0.035))
-            + col("tray_wall2", (0.10, 0.457, 0.0175), (0.16, 0.006, 0.035))
-            + col("tray_wall3", (0.023, 0.38, 0.0175), (0.006, 0.16, 0.035))
-            + col("tray_wall4", (0.177, 0.38, 0.0175), (0.006, 0.16, 0.035)))
+            + col("tray_floor", (0.08, 0.36, 0.003), (0.24, 0.24, 0.006))
+            + col("tray_wall1", (0.08, 0.243, 0.0175), (0.24, 0.006, 0.035))
+            + col("tray_wall2", (0.08, 0.477, 0.0175), (0.24, 0.006, 0.035))
+            + col("tray_wall3", (-0.037, 0.36, 0.0175), (0.006, 0.24, 0.035))
+            + col("tray_wall4", (0.197, 0.36, 0.0175), (0.006, 0.24, 0.035)))
     return f"""
     <!-- Collision-only table + tray (the robot's URDF draws them). Matches
-         arm_description/scripts/make_meshes.py: top 1.0 x 1.1 m, tray at (0.10, 0.38). -->
+         arm_description/scripts/make_meshes.py: top 1.0 x 1.1 m, tray 24 cm square at (0.08, 0.36). -->
     <model name="table_collision">
       <static>true</static>
       <link name="link">

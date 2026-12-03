@@ -41,6 +41,14 @@ HTTP API (angles in DEGREES, distances in METRES, so it is easy to curl):
     POST /api/skill         {"action": "pick_at", "x":.., "y":.., "force_n": 3} | {"action": "tray"} |
                             {"action": "put_back"} | {"action": "look"} | {"action": "home"}
     GET  /api/activity?after=N   what the arm did (picked, placed, broke, ...), for notifications
+    GET  /api/objects/<id>.jpg   picture of one object from the last look (object cards)
+
+  Tasks (routines, voice commands, "tidy up"): a list of steps run one after another
+    POST /api/task          {"name": "Egg to tray", "steps": [{"do": "pick", "target": "egg", "grip": "touch"},
+                                                              {"do": "tray"}]}
+         steps: look | pick {target: "egg" / "red block" / "any", grip: "touch" or newtons} | tray |
+                put_back | place {x, y} | open | home | wait {seconds} | tidy
+    POST /api/task/stop     stop the running task (the arm holds still; not an emergency stop)
 
 roll = pitch = yaw = 0 means the gripper points straight down (see kinematics.py).
 
@@ -193,6 +201,8 @@ class WebControlNode(Node):
         self._activity = []  # (number, event) for notifications + history
         self._activity_n = 0
         self.estop = False
+        self._task = {"running": False, "name": None, "step": 0, "total": 0, "now": "", "log": []}
+        self._task_cancel = False
 
         cb = ReentrantCallbackGroup()
         self._pub = self.create_publisher(JointTrajectory, TRAJECTORY_TOPIC, 10)
@@ -308,10 +318,13 @@ class WebControlNode(Node):
             "gripper": None,
             "objects": [{"name": n, "broken": n in broken, **b} for n, b in sorted(blocks.items())],
             "demo": {"running": self._demo_running(), "log": list(self._demo_log)},
-            "detections": [d.summary() for d in self.skills.detections.values()],
+            "detections": [{**d.summary(), "label": self.object_label(d.x, d.y)}
+                           for d in self.skills.detections.values()],
+            "tray_free": self.skills.tray_free(),
+            "task": dict(self._task, log=list(self._task["log"][-8:])),
             "holding": self.skills.held,
             "can_put_back": bool(self.skills.held and self.skills.last_pick_xy),
-            "busy": bool(self.skills.lock.locked() or (self.agent and self.agent.busy)),
+            "busy": bool(self.skills.lock.locked() or (self.agent and self.agent.busy) or self._task["running"]),
             "estop": self.estop,
         }
         if q is not None:
@@ -408,6 +421,7 @@ class WebControlNode(Node):
         self.estop = True
         self._estop_pub.publish(Bool(data=True))  # grip_controller freezes the gripper
         self._stop_demo()
+        self._task_cancel = True
         if self.agent:
             self.agent.stop()
         self.skills.cancel()  # stops a running skill and holds the current pose
@@ -511,6 +525,162 @@ class WebControlNode(Node):
         self._log("estop", "ok", "Emergency stop released: the arm can move again")
         return 200, {"ok": True, "message": "released"}
 
+    # ---- tasks: routines, voice commands, tidy up ------------------------------
+    STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "home", "wait", "tidy"}
+
+    def api_task(self, body):
+        blocked = self._blocked()
+        if blocked:
+            return blocked
+        steps = body.get("steps")
+        if not isinstance(steps, list) or not steps or not all(isinstance(st, dict) and st.get("do") in self.STEP_TYPES for st in steps):
+            return 400, {"ok": False, "message": f"steps must be a list of {{'do': one of {sorted(self.STEP_TYPES)}}}"}
+        if self._task["running"] or (self.agent and self.agent.busy) or self.skills.lock.locked():
+            return 409, {"ok": False, "message": "the arm is busy; stop the current job first"}
+        name = str(body.get("name") or "Routine")[:60]
+        self._task = {"running": True, "name": name, "step": 0, "total": len(steps), "now": "starting", "log": []}
+        self._task_cancel = False
+        threading.Thread(target=self._run_task, args=(name, steps), daemon=True).start()
+        return 200, {"ok": True, "message": f"started '{name}'"}
+
+    def api_task_stop(self, _body):
+        if not self._task["running"]:
+            return 200, {"ok": True, "message": "nothing running"}
+        self._task_cancel = True
+        self.skills.cancel()
+        return 200, {"ok": True, "message": "stopping"}
+
+    def _task_note(self, text):
+        self._task["now"] = text
+        self._task["log"].append(text)
+
+    def _find(self, target: str):
+        """Detection matching a name like 'egg', 'red block' or 'any' (looks first)."""
+        seen = self.skills.look()
+        if not seen.get("ok"):
+            raise RuntimeError(seen.get("error", "can't see the table"))
+        target = (target or "any").lower().strip()
+        candidates = []
+        for d in self.skills.detections.values():
+            label = (self.object_label(d.x, d.y) or f"{d.color} object").lower()
+            if label in self._broken_labels():
+                continue
+            if target in ("any", "anything", "something") or target in label or all(w in label for w in target.split()):
+                candidates.append((d, label))
+        if not candidates:
+            raise RuntimeError(f"I can't see {('the ' + target) if target != 'any' else 'anything to pick up'} on the table")
+        return candidates[0]
+
+    def _broken_labels(self):
+        labels = set()
+        for name in self.skills.broken:
+            info = next((o for o in self.scene if o["name"] == name), {})
+            labels.add(info.get("label", name).lower())
+        return labels
+
+    def _do_pick(self, d, label, grip):
+        force = None if grip in (None, "touch", "auto") else float(grip)
+        self._task_note(f"Picking up the {label}" + (" (grip by touch)" if force is None else f" ({force:g} N)"))
+        res = self.skills.pick(d.id, force)
+        if not res.get("ok"):
+            raise RuntimeError(res.get("error", "pick failed"))
+
+    def _run_task(self, name, steps):
+        sk = self.skills
+        ok, why = True, ""
+        try:
+            for i, st in enumerate(steps, 1):
+                if self._task_cancel or self.estop:
+                    raise Cancelled()
+                self._task["step"] = i
+                kind = st["do"]
+                if kind == "look":
+                    self._task_note("Looking at the table")
+                    r = sk.look()
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "pick":
+                    d, label = self._find(st.get("target", "any"))
+                    self._do_pick(d, label, st.get("grip", "touch"))
+                elif kind == "tray":
+                    self._task_note("Putting it in the tray")
+                    r = sk.place_in_tray()
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "put_back":
+                    self._task_note("Putting it back")
+                    r = sk.put_back()
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "place":
+                    x, y = float(st["x"]), float(st["y"])
+                    self._task_note(f"Putting it down at {x * 100:.0f}, {y * 100:.0f} cm")
+                    r = sk.place_on_table(x, y)
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "open":
+                    self._task_note("Opening the hand")
+                    sk.open_gripper(80)
+                elif kind == "home":
+                    self._task_note("Going home")
+                    sk.home()
+                elif kind == "wait":
+                    secs = min(max(float(st.get("seconds", 1)), 0), 60)
+                    self._task_note(f"Waiting {secs:g} s")
+                    end = time.monotonic() + secs
+                    while time.monotonic() < end:
+                        if self._task_cancel or self.estop:
+                            raise Cancelled()
+                        time.sleep(0.1)
+                elif kind == "tidy":
+                    self._tidy()
+            sk.home()
+        except Cancelled:
+            ok, why = False, "stopped"
+        except (RuntimeError, KeyError, ValueError) as e:
+            ok, why = False, str(e)
+        finally:
+            self._task["running"] = False
+            self._task["now"] = "done" if ok else f"stopped: {why}"
+            if ok:
+                self._log("task", "ok", f"Finished '{name}'")
+            elif why != "stopped":
+                self._log("task", "warn", f"'{name}' stopped: {why}")
+            else:
+                self._log("task", "info", f"'{name}' stopped")
+
+    def _tidy(self):
+        """Put everything that isn't broken into the tray, gripping each by touch, until it's full."""
+        moved = 0
+        while not (self._task_cancel or self.estop):
+            if self.skills.tray_free() == 0:
+                self._task_note("The tray is full")
+                break
+            try:
+                d, label = self._find("any")
+            except RuntimeError:
+                break  # nothing left
+            self._do_pick(d, label, "touch")
+            self._task_note(f"Putting the {label} in the tray")
+            r = self.skills.place_in_tray()
+            if not r.get("ok"):
+                raise RuntimeError(r.get("error"))
+            moved += 1
+        if self._task_cancel or self.estop:
+            raise Cancelled()
+        self._task_note(f"Tidied {moved} thing(s)")
+
+    def object_jpeg(self, oid: int):
+        """Crop of one object from the last look's picture."""
+        d = self.skills.detections.get(oid)
+        rgb = self.skills.last_look_rgb
+        if d is None or rgb is None:
+            return None
+        x, y, w, h = d.bbox
+        pad = 10
+        crop = rgb[max(0, y - pad): y + h + pad, max(0, x - pad): x + w + pad]
+        return _jpeg(crop, quality=85)
+
     # ---- activity log (notifications + history) --------------------------------
     def object_label(self, x, y, radius=0.05):
         """Friendly name of the scene object nearest (x, y), e.g. 'egg', or None."""
@@ -593,6 +763,8 @@ class WebControlNode(Node):
             return blocked
         if self.agent and self.agent.busy:
             return 409, {"ok": False, "message": "the assistant is working; press Stop first"}
+        if self._task["running"]:
+            return 409, {"ok": False, "message": f"busy with '{self._task['name']}'; stop it first"}
         action = body.get("action")
         sk = self.skills
         try:
@@ -727,6 +899,7 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/chat/key/forget": node.api_chat_key_forget,
         "/api/inspect": node.api_inspect, "/api/skill": node.api_skill,
         "/api/estop/release": node.api_estop_release,
+        "/api/task": node.api_task, "/api/task/stop": node.api_task_stop,
     }
 
     class Handler(BaseHTTPRequestHandler):
@@ -762,6 +935,14 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
                 return self._json(*node.api_chat_get(parse_qs(url.query)))
             if path == "/api/activity":
                 return self._json(*node.api_activity(parse_qs(url.query)))
+            if path.startswith("/api/objects/") and path.endswith(".jpg"):
+                try:
+                    data = node.object_jpeg(int(path[len("/api/objects/"):-4]))
+                except ValueError:
+                    data = None
+                if data is None:
+                    return self._json(404, {"message": "no such object in the last look"})
+                return self._send(200, data, "image/jpeg")
             if path in images:
                 data = images[path]()
                 if data is None:

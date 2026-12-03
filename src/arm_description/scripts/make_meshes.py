@@ -51,8 +51,8 @@ TABLE_X = (-0.30, 0.70)
 TABLE_Y = (-0.55, 0.55)
 TABLE_T = 0.04
 TABLE_H = 0.75
-TRAY_C = (0.10, 0.38)  # tray centre
-TRAY_SIZE = 0.16
+TRAY_C = (0.08, 0.36)  # tray centre
+TRAY_SIZE = 0.24
 TRAY_WALL = (0.006, 0.035)  # thickness, height
 
 

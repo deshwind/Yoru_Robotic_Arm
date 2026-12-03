@@ -91,7 +91,7 @@ def test_home_pose():
 
 
 def test_typical_table_targets_reachable():
-    for x, y in [(0.32, -0.14), (0.38, 0.0), (0.32, 0.14), (0.10, 0.38)]:
+    for x, y in [(0.32, -0.14), (0.38, 0.0), (0.32, 0.14), (0.02, 0.30), (0.14, 0.42)]:
         for z in (0.026, 0.14):
             for yaw in (0.0, 0.7):
                 res = solve_pose(x, y, z, 0, 0, yaw, seed=home_joints())

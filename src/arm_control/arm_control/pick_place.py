@@ -24,8 +24,8 @@ from rclpy.node import Node
 from arm_control.arm_client import ArmClient
 
 BLOCKS = ["red_block", "green_block", "blue_block"]
-TRAY = (0.10, 0.38)  # tray centre on the table (base_link frame)
-DROP_SPOTS = [(-0.04, -0.035), (0.04, -0.035), (0.0, 0.04)]  # offsets inside the tray
+TRAY = (0.08, 0.36)  # tray centre on the table (base_link frame)
+DROP_SPOTS = [(-0.06, -0.06), (0.06, -0.06), (-0.06, 0.06)]  # offsets inside the tray
 SAFE_Z = 0.14  # travel height above the table
 GRASP_Z = 0.026  # tool0 height when grasping a 4 cm block (fingertips ~6 mm above the table)
 RELEASE_Z = 0.085

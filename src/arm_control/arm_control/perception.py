@@ -28,7 +28,7 @@ from typing import List, Optional, Sequence, Tuple
 import numpy as np
 
 # Areas on the table that are not objects to pick up (base_link frame)
-TRAY_BOX = ((0.015, 0.185), (0.295, 0.465))  # x range, y range
+TRAY_BOX = ((-0.045, 0.205), (0.235, 0.485))  # x range, y range (tray 24 cm square at 0.08, 0.36)
 TABLE_X = (-0.28, 0.68)
 TABLE_Y = (-0.53, 0.53)
 ROBOT_RADIUS = 0.10  # ignore the robot's own base
@@ -138,6 +138,14 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam
             mid_major = (np.percentile(along, 99) + np.percentile(along, 1)) / 2
             mid_minor = (np.percentile(across, 99) + np.percentile(across, 1)) / 2
             centre = centre + major * mid_major + evecs[:, 0] * mid_minor
+        # Twist and size of the outline: the smallest rectangle around the top
+        # (better than PCA for squares, whose two axes look alike)
+        top_xy = (cap if len(cap) > 40 else upper)[:, :2]
+        (_, _), (rw, rh), ang = cv2.minAreaRect((top_xy * 1000).astype(np.float32))
+        if rw > 0 and rh > 0:
+            side = math.radians(ang) if rw >= rh else math.radians(ang) + math.pi / 2
+            yaw = side
+            length, width = max(rw, rh) / 1000, min(rw, rh) / 1000
         colour = rgb[sel].reshape(-1, 3).astype(float)
         bright = colour[colour.sum(axis=1) > 60]  # skip dark edge pixels
         avg = tuple(int(c) for c in (bright if len(bright) else colour).mean(axis=0))
@@ -190,8 +198,11 @@ def grasp_plan(d: Detection) -> Tuple[float, float, float, float]:
     The fingers close along the gripper's Y axis, so turn the gripper until
     that axis lies ACROSS the object (along its narrow side).
     """
-    yaw = 0.0 if d.round else d.yaw  # tool Y across the object = tool X along the long side
-    yaw = (yaw + math.pi / 2) % math.pi - math.pi / 2  # gripper is symmetric: keep within +-90 deg
+    # Close the fingers across the object: tool X along its long side. For square
+    # things either side will do, so turn as little as possible (fold to +-45 deg).
+    yaw = d.yaw
+    period = math.pi / 2 if d.round else math.pi
+    yaw = (yaw + period / 2) % period - period / 2
     # Height of tool0 (middle of the finger pads). Two limits:
     #  - the fingertips (2 cm below tool0) must stay above the table: z >= 0.026
     #  - the gripper body (3.5 cm above tool0) must stay above the object's top

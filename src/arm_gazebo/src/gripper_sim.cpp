@@ -15,6 +15,13 @@
 //    one touches, nothing is attached. The grasped object's name is published on
 //    /gripper/grasped ("" when nothing is held).
 //
+// 3. SLIPPING. Friction can only carry so much: two pads squeezing with
+//    F_left + F_right newtons hold at most  grip_friction * (F_left + F_right).
+//    If that is less than the object's weight, the object is not locked (or is
+//    let go if already held): it slips out. Its name goes out on /gripper/slipped.
+//    That makes "how hard do I need to squeeze?" a real question the grip
+//    controller can answer by touch.
+//
 // Usage (in the URDF):
 //   <gazebo>
 //     <plugin name="gripper_sim" filename="libarm_gripper_sim.so">
@@ -22,6 +29,7 @@
 //       <finger_joint>right_finger_joint</finger_joint>
 //       <contact_steps>20</contact_steps>
 //       <release_distance>0.002</release_distance>
+//       <grip_friction>1.0</grip_friction>      <!-- pad-to-object friction coefficient -->
 //     </plugin>
 //   </gazebo>
 
@@ -67,6 +75,7 @@ public:
     }
     if (sdf->HasElement("contact_steps")) contact_steps_ = sdf->Get<int>("contact_steps");
     if (sdf->HasElement("release_distance")) release_distance_ = sdf->Get<double>("release_distance");
+    if (sdf->HasElement("grip_friction")) grip_friction_ = sdf->Get<double>("grip_friction");
 
     // The "palm" is whatever the fingers are mounted on (after Gazebo merged
     // fixed links, that's the last arm link).
@@ -79,6 +88,7 @@ public:
     rclcpp::QoS latched(1);
     latched.transient_local();
     grasp_pub_ = ros_->create_publisher<std_msgs::msg::String>("/gripper/grasped", latched);
+    slip_pub_ = ros_->create_publisher<std_msgs::msg::String>("/gripper/slipped", 10);
     PublishGrasped("");
 
     update_ = gazebo::event::Events::ConnectWorldUpdateEnd(std::bind(&GripperSim::OnUpdate, this));
@@ -136,10 +146,22 @@ private:
     }
 
     // ---- grasp fix
+    squeeze_ = 0.95 * squeeze_ + 0.05 * (force[0] + force[1]);  // smoothed total pad force
     if (attached_) {
       bool opening = true;
       for (int f = 0; f < 2; ++f) opening &= fingers_[f]->Position(0) > grip_pos_[f] + release_distance_;
-      if (opening) Detach();
+      if (opening) {
+        Detach();
+        return;
+      }
+      // too little squeeze for its weight: it slips out
+      slip_steps_ = Holds(attached_) ? 0 : slip_steps_ + 1;
+      if (slip_steps_ > 40) {
+        std_msgs::msg::String msg;
+        msg.data = attached_->GetModel()->GetName();
+        slip_pub_->publish(msg);
+        Detach();
+      }
       return;
     }
     gazebo::physics::LinkPtr candidate;
@@ -148,12 +170,19 @@ private:
     }
     bool squeezing = std::abs(fingers_[0]->GetVelocity(0)) < 0.02 &&
                      std::abs(fingers_[1]->GetVelocity(0)) < 0.02;
-    if (candidate && candidate == candidate_ && squeezing) {
+    if (candidate && candidate == candidate_ && squeezing && Holds(candidate)) {
       if (++count_ >= contact_steps_) Attach(candidate);
     } else {
       candidate_ = candidate;
       count_ = 0;
     }
+  }
+
+  // Can friction from the current squeeze carry this object's weight?
+  bool Holds(const gazebo::physics::LinkPtr & object) const
+  {
+    double weight = object->GetInertial()->Mass() * 9.81;
+    return grip_friction_ * squeeze_ >= weight;
   }
 
   void Attach(gazebo::physics::LinkPtr object)
@@ -180,6 +209,7 @@ private:
     attached_.reset();
     candidate_.reset();
     count_ = 0;
+    slip_steps_ = 0;
     PublishGrasped("");
   }
 
@@ -192,6 +222,10 @@ private:
   gazebo_ros::Node::SharedPtr ros_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr flex_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr grasp_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr slip_pub_;
+  double grip_friction_ = 1.0;
+  double squeeze_ = 0.0;
+  int slip_steps_ = 0;
   double force_acc_[2] = {0.0, 0.0};
   int force_n_ = 0;
 
