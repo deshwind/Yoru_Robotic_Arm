@@ -104,8 +104,9 @@ def shape_strokes(name: str, size: float = 0.10) -> List[Stroke]:
             t = 2 * math.pi * k / 60
             x = 16 * math.sin(t) ** 3
             y = 13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)
-            pts.append((x / 17 * r, (y + 2) / 17 * r))
-        return [pts]
+            pts.append((x, y + 2))
+        far = max(math.hypot(x, y) for x, y in pts)  # scale so it fits inside the size
+        return [[(x / far * r, y / far * r) for x, y in pts]]
     if name == "spiral":
         return [[(r * t / 60 * math.cos(t / 60 * 6 * math.pi), r * t / 60 * math.sin(t / 60 * 6 * math.pi)) for t in range(61)]]
     raise ValueError(f"I can draw: {', '.join(SHAPES)}")
