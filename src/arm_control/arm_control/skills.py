@@ -125,6 +125,22 @@ class RobotSkills:
             self.notify("broken", {"name": msg.data})
 
     # ------------------------------------------------------------- moving safely
+    def _fingers_fit(self, d: Detection, x, y, z, yaw) -> bool:
+        """Would the open fingers, going down at this hand turn, land clear of everything but `d`?"""
+        planner = self.arm.planner
+        if planner is None:
+            return True
+        ik = solve_pose(x, y, z, 0.0, 0.0, yaw, seed=self.arm.q)
+        if not ik.success:
+            return False
+        self._update_world()
+        saved, planner.finger_y = planner.finger_y, 0.04  # wide open on the way down
+        try:
+            allow = planner.names_near([(d.x, d.y)], 0.025)  # the object itself
+            return planner.in_collision(ik.joints, parts_vs_objects=("fingers",), allow=allow, margin=0.003) is None
+        finally:
+            planner.finger_y = saved
+
     def name_of_entity(self, name: str) -> str:
         """'soda can' for the simulator's 'can' (obstacle names are model names)."""
         return getattr(self, "entity_labels", {}).get(name, name.replace("_", " "))
@@ -135,8 +151,8 @@ class RobotSkills:
             obstacles = self.obstacles_fn()
         else:
             held_id = self.held["id"] if self.held else None
-            obstacles = [Obstacle(f"{d.color} object #{d.id}", (d.x, d.y), max(d.length, d.width) / 2,
-                                  max(d.length, d.width) / 2, d.height)
+            obstacles = [Obstacle(f"{d.color} object #{d.id}", (d.x, d.y), d.length / 2, d.width / 2,
+                                  d.height - d.base, z0=d.base, yaw=d.yaw)
                          for d in self.detections.values() if d.id != held_id]
         held = (self.held["grasp_z"], self.held.get("width", 0.04) / 2) if self.held else None
         opening = self.arm.grip_state.get("width_mm")
@@ -388,7 +404,8 @@ class RobotSkills:
             auto = force_n is None
             force_n = 1.5 if auto else min(max(float(force_n), 0.5), 20.0)
             x, y, z, yaw = grasp_plan(d)
-            travel = max(d.height + 0.08, 0.14)
+            # hover above it before going down, but not higher than the arm can reach there
+            travel = self._reach_height(x, y, max(d.height + 0.08, 0.14), d.height + 0.03, yaw)
             broken_before = set(self.broken)
 
             self.arm.gripper_open(80)
@@ -396,13 +413,21 @@ class RobotSkills:
             if res.success:
                 # straight down onto it; if the hand would hit a neighbour (the camera
                 # sits on one side), turn the hand round and try again
-                for i, yw in enumerate(grip_yaws(d, yaw)):
-                    if i:
+                turned = False
+                for yw in grip_yaws(d, yaw):
+                    if not self._fingers_fit(d, x, y, z, yw):
+                        continue  # a finger would land on a neighbour: try the hand another way round
+                    if turned or abs(yw - yaw) > 1e-6:
                         self.arm.move_pose(x, y, travel, yaw=yw, straight=True)
+                    turned = True
                     res = self.arm.move_pose(x, y, z, yaw=yw, straight=True)
                     if res.success:
                         yaw = yw
                         break
+                if not turned:
+                    self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
+                    return {"ok": False, "error": "it's squeezed between other things: no room for my fingers on "
+                                                  "either side (push its neighbour away first)"}
             if not res.success:
                 self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
                 return {"ok": False, "error": f"can't reach object #{d.id}: {res.message}"}

@@ -855,7 +855,7 @@ $("q-scene").onclick = async (e) => {
     <div class="lbl">Add one (it goes to a free spot)</div>
     <div class="kinds">${kinds.map((k) => `<button class="btn chipbtn" data-kind="${esc(k.kind)}" title="${esc(k.label)}${k.fragile ? " (breaks if squeezed too hard)" : ""}"><i style="background:${rgb(k.color)}"></i>${esc(k.label)}</button>`).join("")}</div>
     <div style="font-size:11.5px;color:var(--muted)">To take one away, click it in the 3D view and choose Remove.</div>
-    <div class="row"><button class="btn wide" id="sc-shuffle" title="Move everything to new random places">&#128256; Shuffle</button><button class="btn wide" id="sc-reset" title="The starting table: added objects go, removed ones come back">&#8635; Reset table</button></div>`;
+    <div class="row"><button class="btn wide" id="sc-shuffle" title="Move everything to new random places">&#128256; Shuffle</button><button class="btn wide" id="sc-pile" title="Two blocks side by side and one across them: the arm takes the top one first">&#129521; Make a pile</button><button class="btn wide" id="sc-reset" title="The starting table: added objects go, removed ones come back">&#8635; Reset table</button></div>`;
   p.hidden = false;
   const r = $("q-scene").getBoundingClientRect();
   p.style.left = Math.max(10, Math.min(window.innerWidth - 330, r.left)) + "px";
@@ -866,6 +866,7 @@ $("q-scene").onclick = async (e) => {
     b.disabled = false;
     if (!res.ok) toast("warn", res.message);
   }));
+  $("sc-pile").onclick = async () => { const res = await api.post("/api/scene/pile"); if (!res.ok) toast("warn", res.message); };
   $("sc-shuffle").onclick = async () => { const res = await api.post("/api/scene/shuffle"); if (!res.ok) toast("warn", res.message); };
   $("sc-reset").onclick = () => { p.hidden = true; api.resetBlocks(); };
 };

@@ -716,6 +716,37 @@ class WebControlNode(Node):
         self._log("scene", "info", f"Took the {info['label']} off the table")
         return 200, {"ok": True, "message": f"removed the {info['label']}"}
 
+    def api_scene_pile(self, _body):
+        """Make a little pile: two wooden blocks side by side, touching, and a third lying across them."""
+        bad = self._scene_check()
+        if bad:
+            return bad
+        names = {o["name"] for o in self.scene}
+        need = ["red_block", "green_block", "blue_block"]
+        if not all(n in names for n in need):
+            return 409, {"ok": False, "message": "the pile needs the red, green and blue blocks (Reset table brings them back)"}
+        if self.skills.arm.grip_state.get("grasped") in need:
+            return 409, {"ok": False, "message": "put the block I'm holding down first"}
+        taken = [t for t in self._taken_spots(skip=need)]
+        spot = None
+        for _ in range(300):  # not too far out: lifting things off a pile needs height
+            # (and well inside the camera's view, so the whole pile is seen)
+            x, y = random.uniform(scene_objects.FREE_X[0], 0.40), random.uniform(-0.18, 0.15)
+            if all(math.hypot(x - tx, y - ty) > 0.045 + tr + scene_objects.GAP for tx, ty, tr in taken):
+                spot = (x, y)
+                break
+        if spot is None:
+            return 409, {"ok": False, "message": "no room for a pile; remove or shuffle something first"}
+        x, y = spot
+        flat = [0.0, 0.0, 0.0, 1.0]
+        self._set_pose("red_block", x, y - 0.0205, 0.02, flat)
+        self._set_pose("green_block", x, y + 0.0205, 0.02, flat)
+        self._set_pose("blue_block", x, y, 0.061, flat)  # lying across both
+        self.skills.detections = {}
+        self.skills.moves.clear()
+        self._log("scene", "info", "Made a pile: two blocks side by side, one across them")
+        return 200, {"ok": True, "message": "made a pile", "x": round(x, 3), "y": round(y, 3)}
+
     def api_scene_shuffle(self, _body):
         bad = self._scene_check()
         if bad:
@@ -842,7 +873,7 @@ class WebControlNode(Node):
         self._task["now"] = text
         self._task["log"].append(text)
 
-    def _find(self, target: str, skip=()):
+    def _find(self, target: str, skip=(), uncover=True):
         """Detection matching a name like 'egg', 'red block' or 'any' (looks first)."""
         seen = self.skills.look()
         if not seen.get("ok"):
@@ -857,7 +888,37 @@ class WebControlNode(Node):
                 candidates.append((d, label))
         if not candidates:
             raise RuntimeError(f"I can't see {('the ' + target) if target != 'any' else 'anything to pick up'} on the table")
-        return candidates[0]
+        # from a pile, the top first: nothing on it, then the ones standing highest on others
+        candidates.sort(key=lambda c: (c[0].covered, -c[0].base))
+        d, label = candidates[0]
+        if d.covered and uncover:
+            self._uncover(d, label)
+            return self._find(target, skip, uncover=False)
+        return d, label
+
+    def _uncover(self, d, label):
+        """Lift whatever lies on top of d off the pile and set it down somewhere free."""
+        tops = [t for t in self.skills.detections.values()
+                if t.base > 0 and not t.covered and math.hypot(t.x - d.x, t.y - d.y) < 0.08]
+        for t in sorted(tops, key=lambda t: -t.height):
+            tl = (self.object_label(t.x, t.y, top=t.height) or f"{t.color} object").lower()
+            self._task_note(f"Taking the {tl} off the {label} first")
+            self._do_pick(t, tl, "touch")
+            spot = self._free_spot()
+            if spot is None:
+                raise RuntimeError(f"no free space to put the {tl} down")
+            r = self.skills.place_on_table(*spot)
+            if not r.get("ok"):
+                raise RuntimeError(r.get("error"))
+
+    def _free_spot(self, clearance=0.035):
+        """A random free place on the table, away from everything the camera saw last."""
+        taken = [(o.x, o.y, max(o.length, o.width) / 2) for o in self.skills.detections.values()]
+        for _ in range(300):
+            x, y = random.uniform(*scene_objects.FREE_X), random.uniform(*scene_objects.FREE_Y)
+            if all(math.hypot(x - tx, y - ty) > tr + 0.03 + clearance for tx, ty, tr in taken):
+                return x, y
+        return None
 
     def _broken_labels(self):
         labels = set()
@@ -1475,7 +1536,7 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/record": node.api_record, "/api/settings": node.api_settings, "/api/project": node.api_project,
         "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
         "/api/scene/add": node.api_scene_add, "/api/scene/remove": node.api_scene_remove,
-        "/api/scene/shuffle": node.api_scene_shuffle, "/api/stats/clear": node.api_stats_clear,
+        "/api/scene/shuffle": node.api_scene_shuffle, "/api/scene/pile": node.api_scene_pile, "/api/stats/clear": node.api_stats_clear,
     }
 
     class Handler(BaseHTTPRequestHandler):

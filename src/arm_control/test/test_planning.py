@@ -33,8 +33,11 @@ def test_reaching_for_an_object_is_fine_for_teleop():
     p = Planner()
     p.set_world(default_world())
     grasp = solve_pose(0.30, -0.24, 0.026).joints  # fingers round the red block
-    assert p.in_collision(grasp) == "red_block"    # the fingers touch it...
-    assert p.body_in_collision(grasp) is None       # ...but the arm itself is clear
+    assert p.in_collision(grasp) is None            # wide open, the fingers fit round it...
+    p.set_world(default_world(), finger_y=0.02)     # ...closed on it, they touch it
+    assert p.in_collision(grasp) == "red_block"
+    assert p.body_in_collision(grasp) is None       # but the arm itself is clear
+    p.set_world(default_world())
     for k, x, y, _ in so.DEFAULT_SCENE:              # the right grasp height is fine for everything
         z = max(0.026, so.height(so.KINDS[k]) - 0.028)
         assert p.body_in_collision(solve_pose(x, y, z).joints) is None, k

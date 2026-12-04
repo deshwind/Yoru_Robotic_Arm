@@ -37,17 +37,18 @@ BASE_MAX = (0.075, 0.075, 0.20)
 
 @dataclass
 class Obstacle:
-    """A box standing on the table (objects are boxes or upright cylinders: both fit)."""
+    """A box standing on the table, turned by yaw (objects are boxes or upright cylinders: both fit)."""
     name: str
     xy: Tuple[float, float]
     half_x: float
     half_y: float
     height: float
     z0: float = 0.0  # bottom (above the table top)
+    yaw: float = 0.0  # turn about the vertical (radians): half_x is along this direction
 
     def bounds(self):
-        return ((self.xy[0] - self.half_x, self.xy[1] - self.half_y, self.z0),
-                (self.xy[0] + self.half_x, self.xy[1] + self.half_y, self.z0 + self.height))
+        """Corners in the box's own frame (centred on xy, turned by yaw)."""
+        return ((-self.half_x, -self.half_y, self.z0), (self.half_x, self.half_y, self.z0 + self.height))
 
 
 # Capsules: (from, to, radius, part). "from"/"to" are (frame index, offset in that frame);
@@ -113,14 +114,12 @@ class Planner:
         self._rebuild()
 
     def _rebuild(self):
-        boxes, names = [(TRAY_MIN, TRAY_MAX)], ["tray"]
-        for o in self.obstacles:
-            if o.name in self.ignore:
-                continue
-            boxes.append(o.bounds())
-            names.append(o.name)
-        self._boxes = np.array(boxes, dtype=float).reshape(-1, 2, 3)
-        self._names = names
+        tc = ((TRAY_MIN[0] + TRAY_MAX[0]) / 2, (TRAY_MIN[1] + TRAY_MAX[1]) / 2)
+        tray = Obstacle("tray", tc, (TRAY_MAX[0] - TRAY_MIN[0]) / 2, (TRAY_MAX[1] - TRAY_MIN[1]) / 2, TRAY_MAX[2])
+        obs = [tray] + [o for o in self.obstacles if o.name not in self.ignore]
+        self._boxes = np.array([o.bounds() for o in obs], dtype=float).reshape(-1, 2, 3)
+        self._frames = [(o.xy[0], o.xy[1], math.cos(o.yaw), math.sin(o.yaw)) for o in obs]
+        self._names = [o.name for o in obs]
 
     # ------------------------------------------------------------ model
     def points(self, q: Sequence[float]):
@@ -177,10 +176,12 @@ class Planner:
         sel = np.isin(parts, parts_vs_objects)
         if len(self._boxes) and sel.any():
             Ps, Rs = P[sel], R[sel]
-            for b, name in zip(self._boxes, self._names):
+            for b, (cx, cy, c, s), name in zip(self._boxes, self._frames, self._names):
                 if name in allow:
                     continue
-                if np.any(_box_distance(Ps, b) < Rs + (self.margin if margin is None else margin)):
+                dx, dy = Ps[:, 0] - cx, Ps[:, 1] - cy  # into the box's own frame
+                local = np.stack([c * dx + s * dy, -s * dx + c * dy, Ps[:, 2]], axis=1)
+                if np.any(_box_distance(local, b) < Rs + (self.margin if margin is None else margin)):
                     return name
         return None
 
@@ -335,12 +336,14 @@ def obstacles_from_scene(objects, sizes) -> List[Obstacle]:
         spec = sizes.get(o["name"])
         if not spec:
             continue
+        yaw = 0.0
         if spec["shape"] == "box":
-            # a twisted box: use the circle around it (simple and safe)
-            hx = hy = math.hypot(spec["size"][0], spec["size"][1]) / 2
-            h = spec["size"][2]
+            hx, hy, h = spec["size"][0] / 2, spec["size"][1] / 2, spec["size"][2]
+            if o.get("q"):  # turned like the real thing
+                qx, qy, qz, qw = o["q"]
+                yaw = math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz))
         else:
             hx = hy = spec["size"][0]
             h = spec["size"][1]
-        out.append(Obstacle(o["name"], (o["x"], o["y"]), hx, hy, h, z0=max(0.0, o["z"] - h / 2)))
+        out.append(Obstacle(o["name"], (o["x"], o["y"]), hx, hy, h, z0=max(0.0, o["z"] - h / 2), yaw=yaw))
     return out

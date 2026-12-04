@@ -55,6 +55,8 @@ class Detection:
     pixels: int
     shape: str = "box"  # outline from above: "round" or "box"
     fill: float = 1.0  # how much of its smallest surrounding circle the top fills (round ~1, square 0.64)
+    base: float = 0.0  # what it stands on: 0 = the table, else the top of the object(s) under it (metres)
+    covered: bool = False  # something lies on top of it: take that off first
 
     def summary(self) -> dict:
         d = asdict(self)
@@ -109,14 +111,126 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam
 
     found = []
     for i in range(1, n):
-        area = stats[i, cv2.CC_STAT_AREA]
-        if area < MIN_PIXELS:
+        if stats[i, cv2.CC_STAT_AREA] < MIN_PIXELS:
             continue
         sel = labels == i
-        pts = P[sel]
-        pts = pts[np.isfinite(pts).all(axis=1)]
-        if len(pts) < MIN_PIXELS:
+        for part, base, covered in _split_pile(sel, P, rgb):
+            d = _measure(part, P, rgb)
+            if d is not None:
+                d.base, d.covered = base, covered
+                found.append(d)
+    # number them left-to-right in the image, which is how people read it
+    found.sort(key=lambda d: d.bbox[0] + d.bbox[2] / 2)
+    for k, d in enumerate(found, 1):
+        d.id = k
+    return found
+
+
+# Hue groups (OpenCV hue 0..180) for telling touching objects apart by colour
+_HUE_EDGES = [8, 18, 33, 85, 100, 130, 150, 165]
+
+
+def _colour_groups(rgb: np.ndarray) -> np.ndarray:
+    """Per pixel: 0 = no clear colour (grey, white, dark), 1.. = hue group (red, orange, yellow...)."""
+    import cv2
+
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    h, sat, val = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    g = np.digitize(h, _HUE_EDGES) + 1
+    g[g == len(_HUE_EDGES) + 1] = 1  # hue wraps round: high reds are red too
+    g[(sat < 70) | (val < 45)] = 0
+    return g
+
+
+def _split_pile(sel: np.ndarray, P: np.ndarray, rgb: np.ndarray):
+    """
+    One blob of "something sticking up" -> one or more objects:
+    [(pixel mask, base height, covered?)]. A blob is more than one object when
+      * something lies on top: there are points well below the top layer that
+        are NOT just the sides of the top object (outside its footprint), or
+      * two objects touch side by side: the top layer has two clear colours.
+    The top objects come first; what's under them is marked covered.
+    """
+    import cv2
+
+    Z = P[..., 2]
+    with np.errstate(invalid="ignore"):
+        zs = Z[sel & np.isfinite(Z)]
+        if len(zs) < MIN_PIXELS:
+            return [(sel, 0.0, False)]
+        top = float(np.percentile(zs, 97))
+        cap = sel & (Z > top - 0.012)
+    k7 = np.ones((7, 7), np.uint8)
+    # tops: the top layer, split by colour where two colours clearly meet
+    groups = _colour_groups(rgb)
+    tops = []
+    for g in np.unique(groups[cap]):
+        m = cv2.morphologyEx((cap & (groups == g)).astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        n, lab, st, _ = cv2.connectedComponentsWithStats(m, connectivity=8)
+        tops += [lab == j for j in range(1, n) if st[j, cv2.CC_STAT_AREA] >= 60]
+    if len(tops) > 1 and sum(t.sum() for t in tops) < 0.6 * cap.sum():
+        tops = []  # colour noise (shading, stripes), not separate objects
+    if not tops:
+        tops = [cap]
+    # footprint of the top layer, from above (dilated: a tall object's sides lie just inside it)
+    X, Y = P[..., 0], P[..., 1]
+    cap_xy = np.stack([X[cap], Y[cap]], axis=1)
+    cap_xy = cap_xy[np.isfinite(cap_xy).all(axis=1)]
+    with np.errstate(invalid="ignore"):
+        lower = sel & (Z < top - 0.02) & np.isfinite(Z)
+    outside = np.zeros_like(sel)
+    if lower.any() and len(cap_xy) >= 10:
+        hull = cv2.convexHull((cap_xy * 1000).astype(np.float32))
+        ly, lx = np.nonzero(lower)
+        for yy, xx in zip(ly, lx):  # lower points beyond the top's outline (+8 mm) are another object
+            if cv2.pointPolygonTest(hull, (float(X[yy, xx] * 1000), float(Y[yy, xx] * 1000)), True) < -8:
+                outside[yy, xx] = True
+    if len(tops) == 1 and outside.sum() < 60:
+        return [(sel, 0.0, False)]  # one object (its sides don't count)
+    # the rest of the pile: visible bits of what's under or beside the tops
+    rest = sel & outside
+    for t in tops:
+        rest &= ~cv2.dilate(t.astype(np.uint8), k7).astype(bool)
+    rest = cv2.morphologyEx(rest.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(rest, connectivity=8)
+    pieces = []  # (mask, its top height)
+    for j in range(1, n):
+        if st[j, cv2.CC_STAT_AREA] < MIN_PIXELS * 0.6:
             continue
+        part = lab == j
+        zt = Z[part & np.isfinite(Z)]
+        pieces.append((part, float(np.percentile(zt, 97)) if len(zt) else 0.0))
+    # what each top stands on: the highest of the pieces right next to it
+    result = []
+    for t in tops:
+        near = cv2.dilate(t.astype(np.uint8), k7, iterations=4).astype(bool)
+        zt = Z[t & np.isfinite(Z)]
+        ttop = float(np.percentile(zt, 97)) if len(zt) else top
+        below = [h for m, h in pieces if (near & m).any() and h < ttop - 0.015]
+        result.append((t, max(below) if below else 0.0, False))
+    for part, ptop in pieces:
+        near = cv2.dilate(part.astype(np.uint8), k7, iterations=4).astype(bool)
+        # under a top if that top stands at about this height and touches it
+        covered = any(abs(b - ptop) < 0.012 and (near & t).any() for t, b, _ in result[:len(tops)] if b > 0)
+        result.append((part, 0.0, covered))
+    return result
+
+
+def _measure(sel: np.ndarray, P: np.ndarray, rgb: np.ndarray) -> Optional[Detection]:
+    """Position, size, twist, shape and colour of one object (its pixels in the image)."""
+    import cv2
+
+    ys, xs = np.nonzero(sel)
+    if len(xs) == 0:
+        return None
+    bx, by = int(xs.min()), int(ys.min())
+    bw, bh = int(xs.max()) - bx + 1, int(ys.max()) - by + 1
+    area = int(sel.sum())
+    pts = P[sel]
+    pts = pts[np.isfinite(pts).all(axis=1)]
+    if len(pts) < 40:
+        return None
+    if True:  # (keeps the measuring code below at its old indentation)
         top = float(np.percentile(pts[:, 2], 97))
         # footprint from the upper part of the object (its outline seen from above)
         upper = pts[pts[:, 2] > top * 0.5] if top > 0.02 else pts
@@ -167,20 +281,14 @@ def detect_objects(rgb: np.ndarray, depth: np.ndarray, K: Sequence[float], T_cam
         vivid = colour[(mx > 50) & ((mx - mn) / np.maximum(mx, 1) > 0.35)]
         pool = vivid if len(vivid) > 0.12 * len(colour) else (bright if len(bright) else colour)
         avg = tuple(int(c) for c in pool.mean(axis=0))
-        found.append(Detection(
+        return Detection(
             id=0, x=float(centre[0]), y=float(centre[1]), height=top, length=max(length, width),
             width=min(length, width), yaw=yaw if length >= width else yaw + math.pi / 2,
             round=abs(length - width) < 0.2 * max(length, width),
-            partial=bool(stats[i, 0] <= 1 or stats[i, 1] <= 1 or stats[i, 0] + stats[i, 2] >= rgb.shape[1] - 1
-                         or stats[i, 1] + stats[i, 3] >= rgb.shape[0] - 1),
+            partial=bool(bx <= 1 or by <= 1 or bx + bw >= rgb.shape[1] - 1 or by + bh >= rgb.shape[0] - 1),
             color=color_name(avg), rgb=avg, shape=shape, fill=round(float(fill), 3),
-            bbox=(int(stats[i, 0]), int(stats[i, 1]), int(stats[i, 2]), int(stats[i, 3])), pixels=int(area),
-        ))
-    # number them left-to-right in the image, which is how people read it
-    found.sort(key=lambda d: d.bbox[0] + d.bbox[2] / 2)
-    for k, d in enumerate(found, 1):
-        d.id = k
-    return found
+            bbox=(bx, by, bw, bh), pixels=area,
+        )
 
 
 def annotate(rgb: np.ndarray, detections: List[Detection]) -> "Image.Image":
@@ -225,6 +333,8 @@ def grasp_plan(d: Detection) -> Tuple[float, float, float, float]:
     #  - the fingertips (2 cm below tool0) must stay above the table: z >= 0.026
     #  - the gripper body (3.5 cm above tool0) must stay above the object's top
     z = max(0.026, d.height - 0.028)
+    if d.base > 0:  # standing on something: fingertips (2.5 cm below tool0) stay above it
+        z = max(z, d.base + 0.03)
     return d.x, d.y, z, yaw
 
 

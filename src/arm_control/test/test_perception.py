@@ -17,24 +17,49 @@ K = [420.93942151, 0, 320.5, 0, 420.93942151, 240.5, 0, 0, 1]  # the simulated w
 
 
 def render(objects):
-    """objects: dicts with x, y, height, colour, and either r (round) or sx, sy, yaw (box)."""
+    """
+    objects: dicts with x, y, height (top), optional z0 (bottom, default 0),
+    colour, and either r (upright cylinder) or sx, sy, yaw (box). Solid
+    shapes, sides included, ray-traced from the wrist camera at the look pose.
+    """
     T = camera_pose(solve_pose(*SCAN_POSE).joints)
     u, v = np.meshgrid(np.arange(W), np.arange(H))
     d_cam = np.stack([(u - K[2]) / K[0], (v - K[5]) / K[4], np.ones_like(u, float)], axis=-1)
-    d = d_cam @ T[:3, :3].T  # ray directions in base_link (camera-z component = 1)
+    d = d_cam @ T[:3, :3].T  # ray directions in base_link (camera-z component = 1: s is the depth)
     o = T[:3, 3]
     depth = (0.0 - o[2]) / d[..., 2]  # the table top
     rgb = np.full((H, W, 3), 140, np.uint8)
     for obj in objects:
-        s = (obj["height"] - o[2]) / d[..., 2]
-        px, py = o[0] + s * d[..., 0] - obj["x"], o[1] + s * d[..., 1] - obj["y"]
+        z0, z1 = obj.get("z0", 0.0), obj["height"]
+        ox, oy = o[0] - obj["x"], o[1] - obj["y"]
         if "r" in obj:
-            inside = px ** 2 + py ** 2 < obj["r"] ** 2
+            # side: |(o + s d)_xy| = r, then check z; top: the disc at z1
+            a = d[..., 0] ** 2 + d[..., 1] ** 2
+            b = 2 * (ox * d[..., 0] + oy * d[..., 1])
+            c = ox ** 2 + oy ** 2 - obj["r"] ** 2
+            disc = b * b - 4 * a * c
+            with np.errstate(invalid="ignore"):
+                s_side = (-b - np.sqrt(disc)) / (2 * a)
+            zs = o[2] + s_side * d[..., 2]
+            side_ok = (disc >= 0) & (zs >= z0) & (zs <= z1)
+            s_top = (z1 - o[2]) / d[..., 2]
+            px, py = ox + s_top * d[..., 0], oy + s_top * d[..., 1]
+            top_ok = px ** 2 + py ** 2 <= obj["r"] ** 2
+            s = np.where(top_ok, s_top, np.where(side_ok, s_side, np.inf))
         else:
+            # slab test in the box's own frame
             c, sn = math.cos(obj["yaw"]), math.sin(obj["yaw"])
-            a, b = c * px + sn * py, -sn * px + c * py
-            inside = (np.abs(a) < obj["sx"] / 2) & (np.abs(b) < obj["sy"] / 2)
-        hit = inside & (s < depth)
+            lo_s, hi_s = np.full(depth.shape, -np.inf), np.full(depth.shape, np.inf)
+            axes = [(c * ox + sn * oy, c * d[..., 0] + sn * d[..., 1], obj["sx"] / 2, -obj["sx"] / 2),
+                    (-sn * ox + c * oy, -sn * d[..., 0] + c * d[..., 1], obj["sy"] / 2, -obj["sy"] / 2),
+                    (o[2], d[..., 2], z1, z0)]
+            for orig, dirn, hi, lo in axes:
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    t1, t2 = (lo - orig) / dirn, (hi - orig) / dirn
+                lo_s = np.maximum(lo_s, np.minimum(t1, t2))
+                hi_s = np.minimum(hi_s, np.maximum(t1, t2))
+            s = np.where((hi_s >= lo_s) & (lo_s > 0), lo_s, np.inf)
+        hit = s < depth
         depth[hit] = s[hit]
         rgb[hit] = obj["colour"]
     return rgb, depth.astype(np.float32), T
@@ -88,3 +113,35 @@ def test_pixel_to_table_inverts_the_camera():
     # the middle of the picture is straight below the camera, a bit behind the tool
     x, y = pixel_to_table(K[2], K[5], K, T)
     assert abs(y) < 0.005 and 0.25 < x < 0.32
+
+
+# ------------------------------------------------------------------ piles
+SIDE_BY_SIDE = [
+    dict(name="red", x=0.30, y=-0.02, height=0.04, sx=0.04, sy=0.04, yaw=0.0, colour=(215, 40, 30)),
+    dict(name="green", x=0.30, y=0.02, height=0.04, sx=0.04, sy=0.04, yaw=0.0, colour=(50, 180, 60)),
+]
+BRIDGE = dict(name="blue", x=0.30, y=0.0, z0=0.04, height=0.08, sx=0.04, sy=0.04, yaw=0.0, colour=(40, 90, 215))
+
+
+def test_touching_blocks_are_told_apart_by_colour():
+    rgb, depth, T = render(SIDE_BY_SIDE)
+    dets = detect_objects(rgb, depth, K, T)
+    assert len(dets) == 2
+    for obj in SIDE_BY_SIDE:
+        d = nearest(dets, obj)
+        assert d.color == obj["name"]
+        assert math.hypot(d.x - obj["x"], d.y - obj["y"]) < 0.006
+        assert abs(d.width - 0.04) < 0.006 and not d.covered and d.base == 0.0
+
+
+def test_block_on_top_comes_first_and_knows_what_it_stands_on():
+    rgb, depth, T = render(SIDE_BY_SIDE + [BRIDGE])
+    dets = detect_objects(rgb, depth, K, T)
+    top = nearest(dets, BRIDGE)
+    assert top.color == "blue" and abs(top.height - 0.08) < 0.005
+    assert abs(top.base - 0.04) < 0.006 and not top.covered
+    # the grip stays above the blocks underneath: fingertips 2.5 cm below tool0
+    _, _, z, _ = grasp_plan(top)
+    assert z - 0.025 > 0.04
+    under = [d for d in dets if d is not top]
+    assert under and all(d.covered for d in under)

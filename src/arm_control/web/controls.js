@@ -136,7 +136,7 @@
       c.className = "card" + (isBroken ? " broken" : "");
       c.innerHTML = `<img src="/api/objects/${d.id}.jpg?k=${stamp}" alt="${esc(name)}">
         <div class="body"><span class="nm">${esc(name)}${isBroken ? " (broken)" : ""}</span>
-        <span class="sz">${Math.round(d.width * 1000)} mm wide &middot; ${Math.round(d.height * 1000)} mm tall${d.partial ? " &middot; partly in view" : ""}</span>
+        <span class="sz">${Math.round(d.width * 1000)} mm wide &middot; ${Math.round(d.height * 1000)} mm tall${d.partial ? " &middot; partly in view" : ""}${d.covered ? " &middot; under something" : d.base > 0 ? " &middot; on top of the pile" : ""}</span>
         ${learned}
         ${tooWide ? `<div class="acts"><span class="sz">Too wide to grip (${Math.round(d.width * 1000)} mm, the hand opens to 74): drag it in the 3D view to push it</span></div></div>`
           : `<div class="acts"><button class="btn primary" data-a="tray" title="Pick it up by touch and put it in the tray">Tray</button><button class="btn" data-a="pick" title="Pick it up by touch and hold it">Pick up</button>
