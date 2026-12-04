@@ -301,7 +301,7 @@
     $("b-home").onclick = tasks.home; $("b-reset").onclick = tasks.reset;
     $("h-tray").onclick = tasks.trayHeld; $("h-back").onclick = tasks.putBack; $("h-drop").onclick = tasks.open;
     $("t-open").onclick = () => tasks.open();
-    $("t-close").onclick = async () => { // close: grab whatever is between the fingers
+    const grab = async () => { // close: grab whatever is between the fingers
       if (busy || held) return;
       const p = toolPose();
       const o = objects.find((o) => Math.hypot(o.x - p.x, o.y - p.y) < 0.02 && p.z > o.z - o.height / 2 && p.z < topOf(o) + 0.01);
@@ -310,6 +310,24 @@
       await moveFingers(w / 2 - 0.001, 0.5);
       held = { o, off: p.z - (o.z - o.height / 2), dyaw: o.yaw - p.yaw, from: [o.x, o.y] };
       refreshButtons();
+    };
+    $("t-close").onclick = grab;
+    // hand control (webcam): the arm follows your hand, pinch to grip
+    let handOn = false;
+    const handStatus = (t) => ($("handstatus").textContent = t);
+    $("b-hand").onclick = async () => {
+      if (handOn) { handOn = false; YoruHand.stop(); $("handbox").hidden = true; $("b-hand").textContent = "✋ Hand control"; return; }
+      handOn = true; $("handbox").hidden = false; $("b-hand").textContent = "Stop hand control";
+      const ok = await YoruHand.start({
+        video: $("handvideo"), overlay: $("handoverlay"), onStatus: handStatus,
+        onTarget: (t) => {
+          if (!handOn || busy) return;
+          const r = Kin.solve(t.x, t.y, t.z, 0, 0, t.yaw, q);
+          if (r.ok) { q = r.q; followHand(); render(); }
+        },
+        onGrip: (closed) => { if (handOn && !busy) closed ? grab() : tasks.open(); },
+      });
+      if (!ok) { handOn = false; $("b-hand").textContent = "✋ Hand control"; }
     };
     $("taskstop").onclick = () => (cancelled = true);
     $("loading").hidden = true;

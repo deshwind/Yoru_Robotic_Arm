@@ -22,7 +22,7 @@ def copy(src, dst):
 def main():
     shutil.rmtree(OUT, ignore_errors=True)
     copy(os.path.join(WEB, "demo.html"), os.path.join(OUT, "index.html"))
-    for name in ("common.js", "kin.js", "demo.js", "learn.html", "learn.js"):
+    for name in ("common.js", "kin.js", "demo.js", "learn.html", "learn.js", "hand.js"):
         if os.path.exists(os.path.join(WEB, name)):
             copy(os.path.join(WEB, name), os.path.join(OUT, name))
     for f in glob.glob(os.path.join(ROOT, "site", "data", "*.json")):
