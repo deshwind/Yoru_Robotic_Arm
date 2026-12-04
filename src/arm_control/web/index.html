@@ -6,6 +6,7 @@
 <title>Yoru Arm</title>
 <style>
   :root, [data-theme=dark] {
+    color-scheme: dark; /* scrollbars and form controls follow the theme */
     --app: #0f0f13; --panel: #17171d; --head: #1f1f27; --line: #2a2a34; --input: #24242d;
     --sunk: #1b1b22; --deep: #0f0f13; --overlay: #0f0f13cc; --camerabg: #0b0b0e;
     --text: #e2e2e6; --muted: #8c8c99; --accent: #9b87f5; --accent-2: #7c66e8;
@@ -15,6 +16,7 @@
     --shadow: 0 10px 30px #0009;
   }
   [data-theme=light] {
+    color-scheme: light;
     --app: #e9ebf0; --panel: #ffffff; --head: #f5f6f8; --line: #dde0e7; --input: #eef0f4;
     --sunk: #f4f5f8; --deep: #e8eaf0; --overlay: #ffffffd9; --camerabg: #e3e5eb;
     --text: #1d1f26; --muted: #666b7a; --accent: #6d55e0; --accent-2: #6d55e0;
@@ -255,6 +257,61 @@
   .pop .x { position: absolute; top: 6px; right: 6px; }
   /* modal */
   .modal { position: fixed; inset: 0; z-index: 80; background: #000a; display: grid; place-items: center; }
+  /* ---------- stats page (charts: one series each, in the accent colour) ---------- */
+  .stats { width: min(1100px, 96vw); height: min(860px, 94vh); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+  .statshead { display: flex; align-items: center; gap: 8px; padding: 16px 18px 10px; border-bottom: 1px solid var(--line); }
+  .statshead h2 { margin: 0; font-size: 18px; }
+  .statshead .sp { flex: 1; }
+  .statsbody { padding: 16px 18px 20px; display: flex; flex-direction: column; gap: 14px; overflow: auto; transition: opacity .2s; }
+  .vkpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .vtile { border: 1px solid var(--line); border-radius: 10px; background: var(--sunk); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+  .vtlabel { color: var(--muted); font-size: 12px; }
+  .vtvalue { font-size: 28px; font-weight: 600; color: var(--text); line-height: 1.2; }
+  .vtnote { color: var(--muted); font-size: 11.5px; }
+  .vgridwrap { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; }
+  .vcard { margin: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .vwide { grid-column: 1 / -1; }
+  .vhead { display: flex; align-items: flex-start; gap: 8px; justify-content: space-between; }
+  .vtitle { font-weight: 600; font-size: 13.5px; }
+  .vsub { color: var(--muted); font-size: 12px; }
+  .vtoggle { font-size: 11.5px; padding: 3px 9px; }
+  .vbody { min-width: 0; overflow-x: auto; }
+  .vbody svg { display: block; overflow: visible; }
+  .vgrid { stroke: var(--line); stroke-width: 1; }
+  .vbase { stroke: var(--muted); stroke-opacity: .55; stroke-width: 1; }
+  .vtick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .vlabel { fill: var(--text); font-size: 12px; }
+  .vval { fill: var(--text); font-size: 11.5px; font-weight: 600; }
+  .vbar { fill: var(--accent); transition: opacity .1s; }
+  .vbar.hot { opacity: .78; }
+  .vzero { stroke: var(--line); stroke-width: 2; stroke-linecap: round; }
+  .vhit { cursor: default; outline: none; }
+  .vhit:focus-visible .vbar { opacity: .78; }
+  .vtip { position: fixed; z-index: 120; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 6px 10px; display: flex; flex-direction: column; font-size: 12px; }
+  .vtip b { font-size: 13px; color: var(--text); }
+  .vtip span { color: var(--muted); }
+  .vtable { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+  .vtable th { text-align: left; color: var(--muted); font-weight: 500; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .vtable td { padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  .vtable .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .vtable td:first-child { text-transform: capitalize; }
+  .vempty { color: var(--muted); font-size: 12.5px; padding: 18px 4px; }
+  .vtask { display: flex; align-items: center; gap: 8px; padding: 6px 2px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+  .vtask:last-child { border-bottom: 0; }
+  .vicon { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+  .vicon.ok { background: var(--ok); }
+  .vicon.warn { background: var(--warn); color: #0b0b0b; }
+  .vtname { font-weight: 500; }
+  .vtmeta { color: var(--muted); margin-left: auto; white-space: nowrap; }
+  .statsbody > *, .vgridwrap > * { min-width: 0; } /* wide tables scroll inside their card instead of stretching the page */
+  @media (max-width: 860px) {
+    .vgridwrap { grid-template-columns: 1fr; }
+    #statsview { place-items: stretch; }
+    .stats { width: 100vw; max-width: 100vw; height: 100dvh; border-radius: 0; border: 0; }
+    .statshead { padding: 12px 12px 8px; }
+    .statsbody { padding: 12px; }
+    .vkpis { grid-template-columns: 1fr 1fr; }
+  }
   .setup { width: min(480px, 94vw); background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 22px; display: flex; flex-direction: column; gap: 14px; }
   .setup h2 { margin: 0; font-size: 18px; }
   .setup p { margin: 0; color: var(--muted); }
@@ -301,6 +358,7 @@
   <button class="ibtn" title="Voice commands: click and speak (e.g. 'put the egg in the tray')" id="voicebtn" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
   <span class="ibtn" title="Game controller" id="padind" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12a4 4 0 0 1 3.9 4.8l-.8 4A2.5 2.5 0 0 1 16.5 18l-2.2-2.5H9.7L7.5 18a2.5 2.5 0 0 1-4.6-1.2l-.8-4A4 4 0 0 1 6 8z"/><path d="M7 11v3M5.5 12.5h3M16 11.5h.01M18 13.5h.01"/></svg></span>
   <button class="ibtn" title="Spoken feedback" id="speakbtn" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
+  <button class="ibtn" title="Stats: what the arm has done" id="statsbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg></button>
   <button class="ibtn" title="History: what the arm did" id="histbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="badge" id="histbadge" hidden>0</span></button>
   <button class="ibtn" title="Light / dark theme" id="themebtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
   <button class="ibtn" title="Settings" id="setbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg></button>
@@ -490,6 +548,12 @@
 </div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
 <div class="pop scenepop" id="scenepop" hidden role="dialog" aria-label="Objects on the table"></div>
+<div class="modal" id="statsview" hidden><section class="stats" role="dialog" aria-labelledby="statstitle">
+  <div class="statshead"><div><h2 id="statstitle">Stats</h2><div class="vsub" id="statssince"></div></div>
+    <span class="sp"></span><button class="btn" id="statsclear" title="Start counting again">Clear</button>
+    <button class="ibtn" id="statsclose" title="Close (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="statsbody scroll" id="statsbody"></div>
+</section></div>
 <div class="modal" id="setup" hidden><div class="setup" role="dialog" aria-labelledby="setuptitle">
   <h2 id="setuptitle">Welcome to Yoru Arm</h2>
   <p>Three quick checks and you're ready. This updates by itself.</p>
@@ -507,6 +571,7 @@
 <script src="common.js"></script>
 <script src="controls.js" defer></script>
 <script src="tour.js" defer></script>
+<script src="stats.js" defer></script>
 <script>
 "use strict";
 const { api, poll, streamer, Viewer3D, fmt, jointMap } = Arm;

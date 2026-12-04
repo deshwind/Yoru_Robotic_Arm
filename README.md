@@ -131,6 +131,16 @@ appears the first time (reopen it with the **?** button).
 - Notifications, History, spoken feedback, light/dark theme; **Settings** (gear) switches voice,
   controller, spoken feedback and the optional **AI assistant** tab on or off
 
+### Stats
+
+The chart button in the top bar opens **Stats**: objects picked up, success
+rate, slips caught (it started too gently and squeezed a bit harder), things
+broken and routines finished; picks per day for the last two weeks; the
+lightest grip that held for each object (with its estimated weight); and a
+table of every object. Each chart has a Table button. The numbers are kept
+between runs in `~/.config/yoru_arm/stats.json` (`GET /api/stats`; **Clear**
+starts counting again).
+
 ### Grip by touch
 
 Objects slip if the squeeze is too light for their weight (the simulator models

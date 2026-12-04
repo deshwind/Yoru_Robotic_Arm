@@ -93,6 +93,7 @@ from arm_control.arm_client import TABLE_HEIGHT
 from arm_control.arm_client import Cancelled
 from arm_control.skills import RobotSkills
 from arm_control import scene_objects
+from arm_control.stats import Stats
 from arm_control.planning import obstacles_from_scene
 
 try:  # the chat needs the `anthropic` package (pip install anthropic)
@@ -197,6 +198,7 @@ class WebControlNode(Node):
         self.scene = load_scene()
         # the starting objects: reset brings exactly these back (scene editor)
         self._default_scene = [dict(o) for o in self.scene]
+        self.stats = Stats()  # what the arm has done, for the Stats page
         self._scene_version = 0
 
         self._lock = threading.Lock()
@@ -520,6 +522,7 @@ class WebControlNode(Node):
         switched = self._switch_arm_controller(False)  # now nothing else can move the arm either
         if first:
             self._log("stopped", "bad", "EMERGENCY STOP: arm locked in place")
+        self.stats.record("estop")
         msg = "emergency stop: arm locked" + ("" if switched else " (controller manager not reachable)")
         return self._remember({"ok": True, "estop": True, "message": msg, "target": None})
 
@@ -619,6 +622,13 @@ class WebControlNode(Node):
                 r = scene_objects.footprint(scene_objects.KINDS[kind]) if kind in scene_objects.KINDS else 0.04
                 out.append((b["x"], b["y"], r))
         return out
+
+    def api_stats(self):
+        return 200, self.stats.summary({k: dict(v) for k, v in self.skills.memory.items()})
+
+    def api_stats_clear(self, _body):
+        self.stats.clear()
+        return 200, {"ok": True, "message": "statistics cleared"}
 
     def api_scene_kinds(self):
         return 200, scene_objects.catalogue()
@@ -774,7 +784,8 @@ class WebControlNode(Node):
             return 409, {"ok": False, "message": "the arm is busy; stop the current job first"}
         name = str(body.get("name") or "Routine")[:60]
         self._record(steps)
-        self._task = {"running": True, "name": name, "step": 0, "total": len(steps), "now": "starting", "log": []}
+        self._task = {"running": True, "name": name, "step": 0, "total": len(steps), "now": "starting", "log": [],
+                      "started": time.monotonic()}
         self._task_cancel = False
         threading.Thread(target=self._run_task, args=(name, steps), daemon=True).start()
         return 200, {"ok": True, "message": f"started '{name}'"}
@@ -905,6 +916,8 @@ class WebControlNode(Node):
         finally:
             self._task["running"] = False
             self._task["now"] = "done" if ok else f"stopped: {why}"
+            self.stats.record("task", name=name, ok=ok,
+                              seconds=round(time.monotonic() - self._task.get("started", time.monotonic()), 1))
             if ok:
                 self._log("task", "ok", f"Finished '{name}'")
             elif why != "stopped":
@@ -1160,6 +1173,13 @@ class WebControlNode(Node):
         """Turn a skill report into a friendly sentence for notifications."""
         label = data.get("label") or (self.object_label(data["x"], data["y"]) if "x" in data else None)
         thing = f"the {label}" if label else "the object"
+        if kind in ("picked", "pick_failed", "handed_over"):
+            self.stats.record(kind, label=label, force_n=data.get("force_n"), slips=data.get("slips"))
+        elif kind == "broken":
+            info = next((o for o in self.scene if o["name"] == data["name"]), {})
+            self.stats.record(kind, label=info.get("label", data["name"]))
+        elif kind == "placed":
+            self.stats.record(kind, place=data.get("kind"))
         if kind == "picked":
             width = f", {data['width_mm']:.0f} mm wide" if data.get("width_mm") else ""
             self._log(kind, "ok", f"Picked up {thing} with {data['force_n']:g} N{width}")
@@ -1366,7 +1386,8 @@ class WebControlNode(Node):
 
 def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
     routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics, "/api/robot": node.api_robot,
-                  "/api/scene": node.api_scene, "/api/scene/kinds": node.api_scene_kinds}
+                  "/api/scene": node.api_scene, "/api/scene/kinds": node.api_scene_kinds,
+                  "/api/stats": node.api_stats}
     images = {"/api/camera.jpg": node.camera_jpeg, "/api/camera/annotated.jpg": node.annotated_jpeg}
     routes_post = {
         "/api/pose": node.api_pose, "/api/joints": node.api_joints, "/api/stop": node.api_stop,
@@ -1381,7 +1402,7 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/record": node.api_record, "/api/settings": node.api_settings, "/api/project": node.api_project,
         "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
         "/api/scene/add": node.api_scene_add, "/api/scene/remove": node.api_scene_remove,
-        "/api/scene/shuffle": node.api_scene_shuffle,
+        "/api/scene/shuffle": node.api_scene_shuffle, "/api/stats/clear": node.api_stats_clear,
     }
 
     class Handler(BaseHTTPRequestHandler):

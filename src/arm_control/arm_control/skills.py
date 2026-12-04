@@ -360,10 +360,11 @@ class RobotSkills:
         if res.get("ok"):
             self.last_pick_xy = (d.x, d.y)
             self.last_pick_info = res
-            self.notify("picked", {**where, "label": label, "force_n": res["grip_force_n"], "width_mm": res.get("object_width_mm"),
+            self.notify("picked", {**where, "label": label, "force_n": res["grip_force_n"],
+                                   "slips": sum(1 for t in res.get("tries") or [] if not t["held"]), "width_mm": res.get("object_width_mm"),
                                    "flex_force_n": res.get("flex_force_n")})
         else:
-            self.notify("pick_failed", {**where, "reason": res.get("error", "")})
+            self.notify("pick_failed", {**where, "label": label, "reason": res.get("error", "")})
         return res
 
     def _pick(self, object_id: int, force_n: Optional[float]) -> dict:
