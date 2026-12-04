@@ -30,6 +30,14 @@ simulated in ROS 2 Humble + Gazebo Classic, built as a learning project.
 | `arm_control` | Kinematics (FK + numerical IK), grip controller, perception, skills, AI agent, IK marker, joint sliders, CLI tools, web UI |
 | `arm_gazebo` | Gazebo plugins: `gripper_sim` (pad flex sensors + grasp fix), `fragile` (breakable objects) |
 
+## Learn how it works
+
+New to robotics? [docs/learn](docs/learn/README.md) is a short course built on
+this project: robot arm basics, ROS 2, forward and inverse kinematics,
+controllers, force sensing and grip by touch, the depth camera, collision
+checking and path planning, and safety. Each chapter explains one idea in
+plain words, points at the code, and ends with things to try.
+
 ## Setup (once)
 
 ```bash

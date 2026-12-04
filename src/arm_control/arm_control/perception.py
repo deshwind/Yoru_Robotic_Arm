@@ -13,8 +13,9 @@ No machine learning here, just geometry, so every step is easy to follow:
   5. measure each blob: centre, height, footprint (length x width), the
      direction of its long side, and its colour
 
-What the objects ARE (glass? egg?) is left to the AI, which looks at the
-annotated image this module draws.
+What the objects ARE (glass? egg?) isn't known from geometry: in the
+simulator the names come from Gazebo's object list (web_control), on real
+hardware the cards show colour and size. Guide: docs/learn/07-seeing.md
 """
 
 from __future__ import annotations
