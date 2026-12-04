@@ -32,8 +32,8 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Empty, String
 
 from arm_control.arm_client import ArmClient, Cancelled
-from arm_control.kinematics import SCAN_POSE, camera_pose, home_joints
-from arm_control.perception import Detection, annotate, detect_objects, grasp_plan, image_to_base64
+from arm_control.kinematics import SCAN_POSE, camera_pose, home_joints, solve_pose
+from arm_control.perception import Detection, annotate, detect_objects, grasp_plan, image_to_base64, pixel_to_table
 
 TRAY = (0.08, 0.36)  # tray centre (base_link); 24 cm square
 # The tray (inside 23 x 23 cm) has room for four things, one per quarter, with
@@ -222,13 +222,10 @@ class RobotSkills:
             res = self._travel(SCAN_POSE[0], SCAN_POSE[1], SCAN_POSE[2])
             if not res.success:
                 return {"ok": False, "error": f"can't reach the scan pose: {res.message}"}
-            self.arm.sleep(0.4)  # let the arm settle
-            asked = time.monotonic()
-            while self._rgb_time < asked + 0.15:  # wait for a frame taken after we stopped
-                if time.monotonic() - asked > 5.0:
-                    return {"ok": False, "error": "no image from the wrist camera (is Gazebo running?)"}
-                self.arm.sleep(0.05)
-            rgb, depth, K, q = self._rgb.copy(), self._depth.copy(), self._info, list(self.arm.q)
+            shot = self._snapshot()
+            if shot is None:
+                return {"ok": False, "error": "no image from the wrist camera (is Gazebo running?)"}
+            rgb, depth, K, q = shot
             dets = detect_objects(rgb, depth, K, camera_pose(q))
             self.last_look_rgb = rgb
             self.last_look_q = q
@@ -245,12 +242,70 @@ class RobotSkills:
                 "image_b64": self.last_image_b64,
             }
 
+    def _snapshot(self):
+        """(rgb, depth, K, q): a fresh picture taken after the arm stopped, or None."""
+        self.arm.sleep(0.4)  # let the arm settle
+        asked = time.monotonic()
+        while self._rgb_time < asked + 0.15:  # wait for a frame taken after we stopped
+            if time.monotonic() - asked > 5.0:
+                return None
+            self.arm.sleep(0.05)
+        return self._rgb.copy(), self._depth.copy(), self._info, list(self.arm.q)
+
+    def camera_spot_above(self, x, y, K):
+        """
+        (tool x, y, z, yaw) that puts the middle of the camera picture on (x, y),
+        or None if the arm can't get there. The camera sits 55 mm to one side of
+        the gripper, so turning the wrist moves the view: turned round, the
+        camera looks further out than the arm could reach facing forward.
+        """
+        for z in (SCAN_POSE[2], 0.29, 0.25):
+            for yaw in (0.0, 3.0, -3.0, 1.57, -1.57):
+                # first guess: the picture's middle is ~55 mm behind the tool (turned with the wrist)
+                tx, ty, q = x + 0.055 * math.cos(yaw), y + 0.055 * math.sin(yaw), self.arm.q
+                for _ in range(4):  # move the tool until the picture's middle is on (x, y)
+                    res = solve_pose(tx, ty, z, 0.0, 0.0, yaw, seed=q)
+                    if not res.success:
+                        break
+                    q = res.joints
+                    c = pixel_to_table(K[2], K[5], K, camera_pose(q))
+                    if c is None:
+                        break
+                    if math.hypot(c[0] - x, c[1] - y) < 0.005:
+                        return tx, ty, z, yaw
+                    tx, ty = tx + x - c[0], ty + y - c[1]
+        return None
+
+    def _closer_look(self, d: Detection) -> Detection:
+        """
+        An object at the edge of the picture is cut off, so its size and centre
+        are wrong (a round can looks like a narrower box). Look again with the
+        camera right above it, and use that measurement instead.
+        """
+        K = self._info
+        spot = self.camera_spot_above(d.x, d.y, K) if K is not None else None
+        if spot is None or not self._travel(*spot).success:
+            return d
+        shot = self._snapshot()
+        if shot is None:
+            return d
+        rgb, depth, K, q = shot
+        near = [n for n in detect_objects(rgb, depth, K, camera_pose(q))
+                if math.hypot(n.x - d.x, n.y - d.y) < 0.04 and not n.partial]
+        if not near:
+            return d
+        best = min(near, key=lambda n: math.hypot(n.x - d.x, n.y - d.y))
+        best.id = d.id
+        self.detections[d.id] = best
+        return best
+
     def pick(self, object_id: int, force_n: Optional[float] = None) -> dict:
         """Pick up a detected object, squeezing with force_n newtons per finger (None = grip by touch)."""
         d = self.detections.get(int(object_id))
         label = self.name_of(d.x, d.y) if d else None
         self._picking_label = label
         res = self._pick(object_id, force_n)
+        d = self.detections.get(int(object_id), d)  # a closer look may have measured it again
         where = {"x": d.x, "y": d.y} if d else {}
         if res.get("ok") and self.held:
             self.held.update({"label": label, "from": (d.x, d.y), "width": d.width, "round": d.round,
@@ -274,6 +329,8 @@ class RobotSkills:
                 return {"ok": False, "error": f"no object #{object_id}; call look_at_table first"}
             if self.held:
                 return {"ok": False, "error": f"already holding object #{self.held['id']}; place it first"}
+            if d.partial:  # cut off at the edge of the picture: measure it properly first
+                d = self._closer_look(d)
             if d.width > MAX_GRIP_WIDTH:
                 return {"ok": False, "error": f"object #{d.id} is {d.width * 1000:.0f} mm wide, the gripper opens to 74 mm"}
             auto = force_n is None

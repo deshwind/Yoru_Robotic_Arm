@@ -339,7 +339,7 @@ def clamp_to_limits(q: Sequence[float]) -> List[float]:
 # ---------------------------------------------------------------------------
 CAMERA_MOUNT = (0.055, 0.0, 0.022)  # gripper mount -> camera_link (fingertips out of view)
 CAMERA_LENS = 0.012  # camera_link -> optical frame, along +Z
-SCAN_POSE = (0.336, 0.0, 0.33, 0.0, 0.0, 0.0)  # camera ~40 cm above (0.30, 0): sees x 0.07-0.53, y +-0.30
+SCAN_POSE = (0.336, 0.0, 0.33, 0.0, 0.0, 0.0)  # camera ~40 cm above (0.28, 0): sees x 0.06-0.50, y +-0.29 (further out: out of reach)
 
 
 def camera_pose(q: Sequence[float]) -> np.ndarray:
