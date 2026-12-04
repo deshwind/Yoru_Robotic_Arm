@@ -50,6 +50,8 @@ Random search sounds sloppy, but in 6 dimensions it's far better than trying
 every combination (a grid of only 20 steps per joint would be 64 million
 poses).
 
+<!-- widget:rrt -->
+
 ## Step 4: use it everywhere
 
 - **Joint moves** (Home, Look): straight if clear, planned if not, refused if

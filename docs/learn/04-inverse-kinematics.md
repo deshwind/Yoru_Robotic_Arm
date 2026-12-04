@@ -49,6 +49,8 @@ a little accuracy for sane behaviour. The code also caps each step at ~23°.
   34.2 cm of that point" or "can't reach that orientation here".
 - `solve_pose(x, y, z, roll, pitch, yaw, seed=None)`: the friendly version.
 
+<!-- widget:ik -->
+
 ## Try it
 
 ```python

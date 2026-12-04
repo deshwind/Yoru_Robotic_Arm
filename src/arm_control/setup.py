@@ -1,3 +1,4 @@
+import os
 from glob import glob
 
 from setuptools import setup
@@ -11,7 +12,9 @@ setup(
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
-        ("share/" + package_name + "/web", glob("web/*")),
+        ("share/" + package_name + "/web", [f for f in glob("web/*") if os.path.isfile(f)]),
+        # the lessons (docs/learn) are served by the app at /lessons/
+        ("share/" + package_name + "/web/lessons", glob("../../docs/learn/*.md")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,

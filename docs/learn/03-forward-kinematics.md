@@ -42,6 +42,8 @@ multiplication, the same for any arm.
 - `forward_kinematics(q)` → the 4×4 pose of `tool0`.
 - `tool_pose(q)` → `(x, y, z, roll, pitch, yaw)`, friendlier numbers.
 
+<!-- widget:fk -->
+
 ## Try it
 
 ```python

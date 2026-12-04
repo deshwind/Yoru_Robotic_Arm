@@ -19,6 +19,7 @@
   const THEME = { bg: [0.09, 0.09, 0.114], grid: [0.2, 0.2, 0.25], ghost: [0.61, 0.53, 0.96], bad: [0.95, 0.4, 0.48] };
 
   let viewer, scene = [], objects = [], q = null, finger = OPEN, held = null, busy = false, cancelled = false;
+  let autoUsed = false; // a button did the work (for the "stack by hand" challenge)
 
   // ------------------------------------------------------------ world
   const height = (o) => o.height;
@@ -162,9 +163,10 @@
   const home = () => moveJoints(Kin.home());
 
   // ------------------------------------------------------------ tasks
-  async function run(name, fn) {
+  async function run(name, fn, auto = true) {
     if (busy) return toast("Wait until it has finished (or press Stop)");
     busy = true; cancelled = false;
+    if (auto) autoUsed = true;
     $("taskbar").hidden = false; $("tasktext").textContent = name;
     refreshButtons();
     try { await fn(); note("Done"); toast(`${name}: done`); }
@@ -181,7 +183,8 @@
     open: () => run("Open the hand", async () => {
       if (held) { const p = toolPose(), h = held; held = null; h.o.z = supportAt(p.x, p.y, h.o) + h.o.height / 2; }
       await moveFingers(OPEN, 0.3);
-    }),
+      checkHandTower();
+    }, false),
     tidy: () => run("Tidy up", async () => {
       for (const o of [...objects].sort((a, b) => topOf(b) - topOf(a))) {
         if (inTray(o) || trayUsed.indexOf(null) < 0) continue;
@@ -208,7 +211,7 @@
       for (const b of rest) { await pick(b); await place(base.x, base.y); }
       await home();
     }),
-    home: () => run("Home", home),
+    home: () => run("Home", home, false),
     reset: () => { if (busy) return; resetWorld(); render(); renderCards(); toast("Table reset"); },
     move: (o, p) => run(`Move the ${o.label}`, async () => {
       await pick(o);
@@ -264,7 +267,17 @@
     }
     refreshButtons();
   }
+  function checkHandTower() { // challenge: three blocks stacked using only the sliders and the hand buttons
+    const b = objects.filter((o) => /block/.test(o.name)).sort((a, c) => a.z - c.z);
+    if (b.length < 3 || autoUsed) return;
+    const stacked = b.every((o, i) => Math.hypot(o.x - b[0].x, o.y - b[0].y) < 0.02 && Math.abs(o.z - (0.02 + 0.04 * i)) < 0.006);
+    if (stacked && localStorage.getItem("yoru.learn.ch.teleop_tower") !== "done") {
+      localStorage.setItem("yoru.learn.ch.teleop_tower", "done");
+      toast("🏆 Challenge done: you stacked three blocks by hand!");
+    }
+  }
   function resetWorld() {
+    autoUsed = false;
     objects = scene.map((o) => ({ ...o, z: o.height / 2 }));
     held = null; finger = OPEN; trayUsed = [null, null, null, null];
     q = Kin.home();
@@ -287,7 +300,7 @@
     $("b-tidy").onclick = tasks.tidy; $("b-sort").onclick = tasks.sort; $("b-tower").onclick = tasks.tower;
     $("b-home").onclick = tasks.home; $("b-reset").onclick = tasks.reset;
     $("h-tray").onclick = tasks.trayHeld; $("h-back").onclick = tasks.putBack; $("h-drop").onclick = tasks.open;
-    $("t-open").onclick = () => moveFingers(OPEN, 0.3).then(() => { if (held) tasks.open(); });
+    $("t-open").onclick = () => tasks.open();
     $("t-close").onclick = async () => { // close: grab whatever is between the fingers
       if (busy || held) return;
       const p = toolPose();

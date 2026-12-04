@@ -34,6 +34,8 @@ egg (3.5 N here).
 `/gripper/slipped` is published. That's also how **hand-over** works: when you
 pull, the load goes up, the object slips, and the arm feels it go and lets go.
 
+<!-- widget:friction -->
+
 ## Grip by touch
 
 `skills.py` → `_touch()`:

@@ -22,6 +22,8 @@ x = (u − cx) · z / fx        y = (v − cy) · z / fy        z = z
 where (cx, cy) is the middle of the image and fx, fy is the focal length in
 pixels (420.9 here, from `/wrist_camera/camera_info`). That's `depth_to_points()`.
 
+<!-- widget:pinhole -->
+
 ## Step 2: camera frame → robot frame
 
 Those points are relative to the camera, which moves with the arm. Using
