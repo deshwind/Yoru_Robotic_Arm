@@ -1,0 +1,41 @@
+# Automatic tests: on every push (and pull request) GitHub starts a fresh
+# Ubuntu 22.04 + ROS 2 Humble machine, builds the robot description and the
+# control code, and runs the tests in src/arm_control/test (kinematics,
+# collision planning, object detection, the scene editor...).
+# The Gazebo simulation itself isn't run here: too heavy for a CI machine.
+name: tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:  # a "Run workflow" button on the Actions tab
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    container: ros:humble-ros-base-jammy
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install what the tests need
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions python3-pytest \
+            python3-numpy python3-opencv python3-pil python3-serial \
+            ros-humble-xacro ros-humble-gazebo-msgs ros-humble-controller-manager-msgs
+
+      - name: Build
+        run: |
+          source /opt/ros/humble/setup.bash
+          colcon build --packages-select arm_description arm_control --event-handlers console_cohesion+
+
+      - name: Test
+        run: |
+          source /opt/ros/humble/setup.bash
+          source install/setup.bash
+          colcon test --packages-select arm_control --event-handlers console_direct+
+          colcon test-result --verbose

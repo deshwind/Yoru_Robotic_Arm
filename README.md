@@ -1,5 +1,7 @@
 # Yoru Robotic Arm
 
+[![tests](https://github.com/deshwind/Yoru_Robotic_Arm/actions/workflows/tests.yml/badge.svg)](https://github.com/deshwind/Yoru_Robotic_Arm/actions/workflows/tests.yml)
+
 A 6-joint collaborative-style robot arm with a "smart" parallel gripper,
 simulated in ROS 2 Humble + Gazebo Classic, built as a learning project.
 
@@ -235,3 +237,8 @@ cd src/arm_description && python3 scripts/make_meshes.py --preview
 ```bash
 colcon test --packages-select arm_control && colcon test-result --all
 ```
+
+The same tests run automatically on GitHub for every push
+(`.github/workflows/tests.yml`): kinematics, collision checking and path
+planning, object detection on a ray-traced camera picture, and the scene
+editor helpers. The badge at the top shows whether the latest push passed.
