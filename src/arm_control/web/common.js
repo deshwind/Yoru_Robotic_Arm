@@ -562,7 +562,8 @@
         this.drawObject(o, spec, 1);
       }
       const ZONE = { red: [0.9, 0.25, 0.2], green: [0.25, 0.75, 0.35], blue: [0.25, 0.45, 0.95], other: [0.6, 0.6, 0.65] };
-      if (seeThrough.length || (s.zones && s.zones.length) || s.dropMarker) {
+      const flow = s.pour && s.pour.flowing ? s.pour : null;
+      if (seeThrough.length || (s.zones && s.zones.length) || s.dropMarker || flow) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
@@ -571,6 +572,16 @@
         for (const o of seeThrough) this.drawObject(o, this.scene[o.name], this.scene[o.name].alpha + 0.15);
         if (s.dropMarker)
           this.drawBuf(this.cyl, M.mul(s.baseT, M.mul(M.translate([s.dropMarker.x, s.dropMarker.y, 0.002]), M.scale([0.035, 0.035, 0.004]))), t.ghost, 0.7);
+        if (flow) { // pouring: drops falling from the cup's open top (just for show: the cups are empty)
+          const [mx, my, mz] = flow.mouth, fall = Math.max(0.01, mz - flow.floor), now = performance.now() / 1000;
+          for (let i = 0; i < 18; i++) {
+            const k = (now * 1.6 + i / 18) % 1, z = mz - k * k * fall; // speeding up as it falls
+            const wob = 0.004 * Math.sin(i * 2.3 + now * 7);
+            this.drawBuf(this.cyl, M.mul(s.baseT, M.mul(M.translate([mx + wob, my + wob * 0.6, z]), M.scale([0.0045, 0.0045, 0.012]))), [0.35, 0.62, 0.95], 0.75);
+          }
+          this.drawBuf(this.cyl, M.mul(s.baseT, M.mul(M.translate([mx, my, flow.floor + 0.001]), M.scale([0.03, 0.03, 0.002]))), [0.35, 0.62, 0.95], 0.35);
+          if (!this._pourAnim) this._pourAnim = requestAnimationFrame(() => { this._pourAnim = null; this.draw(); });
+        }
         gl.depthMask(true);
         gl.disable(gl.BLEND);
       }

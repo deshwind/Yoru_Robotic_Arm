@@ -28,6 +28,19 @@
     return true;
   }
 
+  const DIRS = { forward: [1, 0], away: [1, 0], back: [-1, 0], backward: [-1, 0], towards: [-1, 0], left: [0, 1], right: [0, -1] };
+  function pushWords(st) {
+    const dx = st.dx || 0, dy = st.dy || 0, cm = Math.round(Math.hypot(dx, dy) * 100);
+    const dir = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "forward" : "back") : (dy > 0 ? "left" : "right");
+    return `${cm} cm ${dir}`;
+  }
+  const MAX_GRIP = 0.074; // widest thing the hand can get round (m)
+  function sceneWidth(label) { // narrow side of a known object, from the simulator's list
+    const o = Object.values(sceneInfo).find((s) => s.label === label);
+    if (!o) return null;
+    return o.shape === "box" ? Math.min(o.size[0], o.size[1]) : 2 * o.size[0];
+  }
+
   function describe(st) {
     switch (st.do) {
       case "look": return "Look at the table";
@@ -45,6 +58,10 @@
       case "tower": return "Build a tower with the blocks";
       case "handover": return st.target ? `Hand me the ${st.target}` : "Hand it to me";
       case "undo": return "Undo the last move";
+      case "pour": return `Pour out the ${st.target || "thing it's holding"} into the tray`;
+      case "push": return "dx" in st || "dy" in st
+        ? `Push the ${st.target} ${pushWords(st)}`
+        : `Push the ${st.target} to ${Math.round(st.x * 100)}, ${Math.round(st.y * 100)} cm`;
       case "move": return `Move to ${Math.round(st.x * 100)}, ${Math.round(st.y * 100)}, ${Math.round(st.z * 100)} cm` + (st.yaw ? `, twisted ${Math.round(st.yaw)}\u00b0` : "");
       default: return st.do;
     }
@@ -75,6 +92,10 @@
 
   // Drag-and-drop (3D view or camera picture): pick it up by touch, put it where it was dropped
   function dropObject(target, label, p) {
+    if ((sceneWidth(label) || 0) > MAX_GRIP) { // too wide to pick up: push it there instead
+      toast("info", `Too wide to pick up: pushing the ${label} there`, 2500);
+      return runTask(`Push the ${label}`, [{ do: "push", target, x: +p.x.toFixed(3), y: +p.y.toFixed(3) }]);
+    }
     const inTray = p.x > -0.045 && p.x < 0.205 && p.y > 0.235 && p.y < 0.485;
     const steps = [{ do: "pick", target, grip: "touch" }, inTray ? { do: "tray" } : { do: "place", x: +p.x.toFixed(3), y: +p.y.toFixed(3) }];
     toast("info", inTray ? `Moving the ${label} to the tray` : `Moving the ${label} to ${Math.round(p.x * 100)}, ${Math.round(p.y * 100)} cm`, 2500);
@@ -109,17 +130,21 @@
       const bases = dets.filter((o) => o !== d && o.label && (o.shape === "box" || o.width >= 0.06) && !broken.has(o.label));
       const stackSel = d.label && bases.length ? `<select class="btn" data-a="stack" aria-label="Stack it on" title="Pick it up and put it on top of another object">
           <option value="">Put it on top of&hellip;</option>${bases.map((o) => `<option>${esc(o.label)}</option>`).join("")}</select>` : "";
+      const tooWide = d.width > MAX_GRIP;
+      const pourable = /glass|can|cup|mug|bottle/i.test(d.label || "");
       const c = document.createElement("div");
       c.className = "card" + (isBroken ? " broken" : "");
       c.innerHTML = `<img src="/api/objects/${d.id}.jpg?k=${stamp}" alt="${esc(name)}">
         <div class="body"><span class="nm">${esc(name)}${isBroken ? " (broken)" : ""}</span>
         <span class="sz">${Math.round(d.width * 1000)} mm wide &middot; ${Math.round(d.height * 1000)} mm tall${d.partial ? " &middot; partly in view" : ""}</span>
         ${learned}
-        <div class="acts"><button class="btn primary" data-a="tray" title="Pick it up by touch and put it in the tray">Tray</button><button class="btn" data-a="pick" title="Pick it up by touch and hold it">Pick up</button>
-          ${d.label ? '<button class="btn" data-a="give" title="Pick it up and hold it out for you to take">Hand me</button>' : ""}${stackSel}</div></div>`;
+        ${tooWide ? `<div class="acts"><span class="sz">Too wide to grip (${Math.round(d.width * 1000)} mm, the hand opens to 74): drag it in the 3D view to push it</span></div></div>`
+          : `<div class="acts"><button class="btn primary" data-a="tray" title="Pick it up by touch and put it in the tray">Tray</button><button class="btn" data-a="pick" title="Pick it up by touch and hold it">Pick up</button>
+          ${d.label ? '<button class="btn" data-a="give" title="Pick it up and hold it out for you to take">Hand me</button>' : ""}${pourable ? '<button class="btn" data-a="pour" title="Pick it up, pour it out over the tray and put it back">Pour</button>' : ""}${stackSel}</div></div>`}`;
       c.querySelectorAll("button[data-a]").forEach((b) => (b.onclick = () => {
         const target = d.label || "any";
         if (b.dataset.a === "give") return runTask(`Hand me the ${name}`, [{ do: "handover", target }]);
+        if (b.dataset.a === "pour") return runTask(`Pour out the ${name}`, [{ do: "pour", target }]);
         const steps = [{ do: "pick", target, grip: "touch" }];
         if (b.dataset.a === "tray") steps.push({ do: "tray" });
         runTask(`${b.dataset.a === "tray" ? "Put in tray" : "Pick up"}: ${name}`, steps);
@@ -171,6 +196,7 @@
     { name: "Build a tower", steps: [{ do: "tower" }] },
     { name: "Red block on the blue block", steps: [{ do: "stack", target: "red block", on: "blue block" }] },
     { name: "Hand me the sponge", steps: [{ do: "handover", target: "sponge" }] },
+    { name: "Pour the glass into the tray", steps: [{ do: "pour", target: "glass" }] },
   ];
   const loadMine = () => { try { return JSON.parse(store.get("routines", "[]")); } catch (e) { return []; } };
   const saveMine = (list) => store.set("routines", JSON.stringify(list));
@@ -236,7 +262,8 @@
           <option value="grip">Grip with...</option><option value="home">Go home</option><option value="wait">Wait...</option>
           <option value="tidy">Tidy up</option><option value="sort">Sort by colour</option>
           <option value="stack">Stack ... on ...</option><option value="tower">Build a tower</option>
-          <option value="handover">Hand me...</option><option value="undo">Undo the last move</option></select>
+          <option value="handover">Hand me...</option><option value="undo">Undo the last move</option>
+          <option value="pour">Pour out...</option><option value="push">Push...</option></select>
         <span id="e-params" class="addrow"></span>
         <button class="btn" id="e-add">Add</button>
       </div>
@@ -248,6 +275,10 @@
           <select id="e-grip" aria-label="Grip"><option value="touch">by touch</option><option value="2.5">gently</option><option value="6">normally</option><option value="12">firmly</option></select>`
         : t === "place" ? `<label>x <input type="number" id="e-x" value="35" step="1" style="width:64px"> cm</label><label>y <input type="number" id="e-y" value="0" step="1" style="width:64px"> cm</label>`
         : t === "stack" ? `<select id="e-obj" aria-label="Which object">${objOpts}</select> on <select id="e-on" aria-label="On top of">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>`
+        : t === "pour" ? `<select id="e-obj" aria-label="Which object">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select> into the tray`
+        : t === "push" ? `<select id="e-obj" aria-label="Which object">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>
+            <input type="number" id="e-cm" value="8" min="2" max="30" step="1" style="width:56px" aria-label="Centimetres"> cm
+            <select id="e-dir" aria-label="Direction"><option>forward</option><option>back</option><option>left</option><option>right</option></select>`
         : t === "handover" ? `<select id="e-obj" aria-label="Which object"><option value="">what it's holding</option>${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>`
         : t === "wait" ? `<input type="number" id="e-s" value="2" min="0" max="60" step="0.5" style="width:64px" aria-label="Seconds"> s`
         : t === "grip" ? `<input type="number" id="e-f" value="3" min="0.5" max="20" step="0.5" style="width:64px" aria-label="Newtons"> N` : "";
@@ -274,6 +305,11 @@
       if (t === "pick") { st.target = $("e-obj").value; const g = $("e-grip").value; st.grip = g === "touch" ? "touch" : +g; }
       if (t === "stack") { st.target = $("e-obj").value; st.on = $("e-on").value; if (!st.on) return toast("info", "Press Look first so I know what's on the table."); }
       if (t === "handover" && $("e-obj").value) st.target = $("e-obj").value;
+      if (t === "pour") st.target = $("e-obj").value;
+      if (t === "push") {
+        const [ux, uy] = DIRS[$("e-dir").value], cm = +$("e-cm").value / 100;
+        Object.assign(st, { target: $("e-obj").value, dx: +(ux * cm).toFixed(3), dy: +(uy * cm).toFixed(3) });
+      }
       if (t === "place") { st.x = +$("e-x").value / 100; st.y = +$("e-y").value / 100; }
       if (t === "wait") st.seconds = +$("e-s").value;
       if (t === "grip") st.force_n = +$("e-f").value;
@@ -300,13 +336,25 @@
   const FILLER = /\b(the|a|an|one|please|for me|thing|object|up|it|that|this|and|then|now|carefully|gently|softly|firmly|hard|tightly|tight)\b/g;
   function parseVoice(raw) {
     let t = raw.toLowerCase().replace(/[^a-z0-9' ]/g, " ").replace(/\s+/g, " ").trim();
-    for (const [w, r] of Object.entries(SYNONYMS)) t = t.replace(new RegExp(`\\b${w}\\b`, "g"), r);
+    // "box" means a block, except in names like "lunch box" and "tea box"
+    for (const [w, r] of Object.entries(SYNONYMS)) t = t.replace(new RegExp(`(?<!\\b(?:lunch|tea) )\\b${w}\\b`, "g"), r);
     t = t.replace(/\b(\w+)( \1\b)+/g, "$1"); // "soda can" -> "can can" -> "can"
     if (/\b(stop|freeze|halt|emergency)\b/.test(t)) return { stop: true };
     if (/\b(release|unlock)\b/.test(t) && !/\bit\b/.test(t)) return { say: "For safety, press Release on the screen." };
     if (/\b(tidy|clean up|clear the table)\b/.test(t)) return { name: "Tidy up", steps: [{ do: "tidy" }] };
     if (/\b(sort|organi[sz]e)\b/.test(t)) return { name: "Sort by colour", steps: [{ do: "sort" }] };
     if (/\b(undo|take that back)\b/.test(t)) return { name: "Undo", steps: [{ do: "undo" }] };
+    const pour = t.match(/\b(?:pour|empty|tip)\b\s+(?:out\s+)?(.*?)(?:\s+(?:out|into|in|over)\b.*)?$/);
+    if (pour) {
+      const target = pour[1].replace(FILLER, " ").replace(/\s+/g, " ").trim();
+      if (target) return { name: `Pour out the ${target}`, steps: [{ do: "pour", target }] };
+    }
+    const push = t.match(/\b(?:push|slide|shove|nudge)\b\s+(.*?)\s+(?:(\d+)\s*(?:cm|centimet\w*)\s+)?(?:to\s+(?:the\s+)?)?(forward|away|back|backward|towards|left|right)\b/);
+    if (push) {
+      const target = push[1].replace(FILLER, " ").replace(/\s+/g, " ").trim(), cm = (+push[2] || 10) / 100;
+      const [ux, uy] = DIRS[push[3]];
+      if (target) return { name: `Push the ${target} ${push[3]}`, steps: [{ do: "push", target, dx: +(ux * cm).toFixed(3), dy: +(uy * cm).toFixed(3) }] };
+    }
     if (/\b(build|make|stack)\b.*\btower\b/.test(t)) return { name: "Build a tower", steps: [{ do: "tower" }] };
     const give = t.match(/\b(?:hand|give|pass|bring)\b(?: me| it to me| over)?\s*(.*?)(?:\s+to me)?$/);
     if (give && /\b(hand|give|pass)\b|\bbring\b.*\bme\b/.test(t)) {

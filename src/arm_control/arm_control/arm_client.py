@@ -183,11 +183,14 @@ class ArmClient:
         self.move_joints(home_joints(), seconds)
 
     def move_pose(self, x, y, z, roll=0.0, pitch=0.0, yaw=0.0,
-                  seconds: Optional[float] = None, straight: bool = False, wait: bool = True) -> IKResult:
+                  seconds: Optional[float] = None, straight: bool = False, wait: bool = True,
+                  touching=()) -> IKResult:
         """
         Move tool0 to a pose (orientation: 0, 0, 0 = gripper pointing down).
         straight=True moves the gripper along a straight line (good for going
         down onto / up away from an object) by solving IK every centimetre.
+        touching: extra (x, y) spots where the hand may touch an object on the
+        way (e.g. the object it's pushing).
         """
         self._check()
         if not straight or self.q is None:
@@ -204,8 +207,9 @@ class ArmClient:
         r0 = np.array(matrix_to_rpy(start[:3, :3]))
         r1 = np.array([roll, pitch, yaw])
         dr = (r1 - r0 + math.pi) % (2 * math.pi) - math.pi  # shortest way round
-        steps = max(2, int(np.linalg.norm(p1 - p0) / 0.01))
-        seconds = seconds or max(0.6, np.linalg.norm(p1 - p0) / self.linear_speed)
+        # a step every centimetre, and every 3 degrees of turning (pouring is all turning)
+        steps = max(2, int(np.linalg.norm(p1 - p0) / 0.01), int(np.max(np.abs(dr)) / 0.05))
+        seconds = seconds or max(0.6, np.linalg.norm(p1 - p0) / self.linear_speed, np.max(np.abs(dr)) / 0.8)
         traj = JointTrajectory()
         traj.joint_names = list(JOINT_NAMES)
         q, res = self.q, None
@@ -224,7 +228,8 @@ class ArmClient:
         if self.planner is not None:
             if self.world_update:
                 self.world_update()
-            hit = self.planner.straight_line_blocked([pt.positions for pt in traj.points], [tuple(p0[:2]), (x, y)])
+            hit = self.planner.straight_line_blocked([pt.positions for pt in traj.points],
+                                                     [tuple(p0[:2]), (x, y), *touching])
             if hit:
                 self.last_error = f"the straight path would hit the {hit}"
                 self.node.get_logger().warn(self.last_error)

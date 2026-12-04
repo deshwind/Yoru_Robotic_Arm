@@ -106,6 +106,7 @@ from arm_control.kinematics import (
     JOINT_NAMES,
     LIMITS,
     clamp_to_limits,
+    forward_kinematics,
     home_joints,
     solve_pose,
     tool_pose,
@@ -198,6 +199,7 @@ class WebControlNode(Node):
         self.scene = load_scene()
         # the starting objects: reset brings exactly these back (scene editor)
         self._default_scene = [dict(o) for o in self.scene]
+        self._parked = {}  # name -> kind of objects taken off the table (parked on the floor)
         self.stats = Stats()  # what the arm has done, for the Stats page
         self._scene_version = 0
 
@@ -321,12 +323,24 @@ class WebControlNode(Node):
         self._pub.publish(single_point_trajectory(q, travel_time(current, q, max_speed)))
         return q
 
+    def _pour_stream(self, q):
+        """While pouring: where the open top of the held object is, and whether it's tipped enough to flow."""
+        p = self.skills.pouring
+        if not p or q is None:
+            return None
+        T = forward_kinematics(q)
+        mouth = T[:3, 3] - T[:3, 2] * p["top"]  # the top is on the palm side of the fingers
+        over_tray = abs(mouth[0] - 0.08) < 0.12 and abs(mouth[1] - 0.36) < 0.12
+        return {"label": p.get("label"), "mouth": [round(float(v), 4) for v in mouth],
+                "flowing": bool(T[2, 2] > -0.3), "floor": 0.006 if over_tray else 0.0}
+
     def _sim_obstacles(self):
         """Exact object positions from the simulator, for collision checking (not what's in the hand)."""
         with self._lock:
             blocks, scene = dict(self._blocks), list(self.scene)
         held = self.skills.arm.grip_state.get("grasped") or ""
         objs = [{"name": n, **b} for n, b in blocks.items() if n != held]
+        self.skills.entity_labels = {o["name"]: o["label"] for o in scene}
         return obstacles_from_scene(objs, {o["name"]: o for o in scene})
 
     def _collision(self, q, whole_path=False):
@@ -379,6 +393,7 @@ class WebControlNode(Node):
             "recording": None if self._recording is None else len(self._recording),
             "careful": self.skills.careful,
             "handover_waiting": self.skills.handover_waiting,
+            "pouring": self._pour_stream(q),
             "memory": self.skills.memory,
             "undo": ({"label": self.skills.moves[-1].get("label"), "kind": self.skills.moves[-1]["kind"]}
                      if self.skills.moves else None),
@@ -546,8 +561,8 @@ class WebControlNode(Node):
             if name not in defaults:
                 continue
             if name not in present:
-                yaw = math.atan2(2 * b["q"][3] * b["q"][2], 1 - 2 * b["q"][2] ** 2)
-                self._spawn_entity(defaults[name].get("kind", name), name, b["x"], b["y"], yaw, defaults[name]["label"])
+                self._parked.pop(name, None)  # it's parked: bring it back to where it started
+                self._set_pose(name, b["x"], b["y"], b["z"], b["q"])
                 continue
             self._set_pose(name, b["x"], b["y"], b["z"], b["q"])
         with self._lock:
@@ -576,20 +591,46 @@ class WebControlNode(Node):
         ori.x, ori.y, ori.z, ori.w = q
         self._set_state.call_async(req)
 
+    # Objects taken off the table are never deleted: deleting a model while the
+    # physics engine still has contacts with it can crash Gazebo Classic. They're
+    # parked on the floor far from the table instead, and reused when an object
+    # of the same kind is added again.
+    def _park_spot(self, name):
+        i = sorted(self._parked).index(name) if name in self._parked else len(self._parked)
+        return -2.0 - 0.3 * (i % 8), -2.0 - 0.3 * (i // 8)
+
     def _spawn_entity(self, kind, name, x, y, yaw, label):
-        req = self._SpawnReq(name=name, xml=scene_objects.spawn_xml(kind, name, x, y, yaw), reference_frame="world")
-        res = self._wait(self._spawn.call_async(req))
-        if res is None or not res.success:
-            raise RuntimeError(f"Gazebo couldn't add it: {getattr(res, 'status_message', 'no answer')}")
         h = scene_objects.height(scene_objects.KINDS[kind])
+        q = [0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)]
+        reuse = next((n for n, k in sorted(self._parked.items()) if k == kind), None)
+        if reuse is not None:  # bring a parked one back
+            name = reuse
+            label = next((o["label"] for o in self._default_scene if o["name"] == name), None) or label
+            del self._parked[name]
+            self._set_pose(name, x, y, h / 2, q)
+        else:
+            req = self._SpawnReq(name=name, xml=scene_objects.spawn_xml(kind, name, x, y, yaw), reference_frame="world")
+            res = self._wait(self._spawn.call_async(req))
+            if res is None or not res.success:
+                raise RuntimeError(f"Gazebo couldn't add it: {getattr(res, 'status_message', 'no answer')}")
         with self._lock:
             self.scene = self.scene + [scene_objects.scene_entry(kind, name, label)]
             # known at once (the pose poll takes a moment), so the next free spot avoids it
-            self._blocks[name] = {"x": x, "y": y, "z": h / 2, "q": [0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)]}
+            self._blocks[name] = {"x": x, "y": y, "z": h / 2, "q": q}
             self._scene_version += 1
+        return name, label
 
     def _remove_entity(self, name):
-        res = self._wait(self._delete.call_async(self._DeleteReq(name=name)))
+        info = next((o for o in self.scene if o["name"] == name), {})
+        self._parked[name] = info.get("kind", name)
+        px, py = self._park_spot(name)
+        req = self._SetReq()
+        req.state.name = name
+        req.state.reference_frame = "world"
+        req.state.pose.position.x, req.state.pose.position.y = px, py
+        req.state.pose.position.z = info.get("height", 0.05) / 2 + 0.002  # on the floor
+        req.state.pose.orientation.w = 1.0
+        res = self._wait(self._set_state.call_async(req))
         with self._lock:
             self.scene = [o for o in self.scene if o["name"] != name]
             self._blocks.pop(name, None)
@@ -649,10 +690,10 @@ class WebControlNode(Node):
             if spot is None:
                 return 409, {"ok": False, "message": "no free space on the table; remove or shuffle something first"}
             x, y = spot
-        name, label = scene_objects.unique_name(kind, [o["name"] for o in self.scene])
+        name, label = scene_objects.unique_name(kind, [o["name"] for o in self.scene] + list(self._parked))
         yaw = random.uniform(-0.6, 0.6) if scene_objects.KINDS[kind]["shape"] == "box" else 0.0
         try:
-            self._spawn_entity(kind, name, x, y, yaw, label)
+            name, label = self._spawn_entity(kind, name, x, y, yaw, label)
         except RuntimeError as e:
             return 500, {"ok": False, "message": str(e)}
         self.skills.detections = {}
@@ -768,7 +809,7 @@ class WebControlNode(Node):
 
     # ---- tasks: routines, voice commands, tidy up ------------------------------
     STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "grip", "move", "home", "wait", "tidy", "sort",
-                  "stack", "tower", "handover", "undo"}
+                  "stack", "tower", "handover", "undo", "pour", "push"}
     # Sorting zones at the front of the table: colour -> y, two slots each (x)
     SORT_ZONES = {"red": -0.25, "green": -0.12, "blue": 0.01, "other": 0.14}
     SORT_SLOTS_X = (0.21, 0.13)  # 8 cm apart: room for the hand beside a can
@@ -892,6 +933,34 @@ class WebControlNode(Node):
                     r = sk.handover()
                     if not r.get("ok"):
                         raise RuntimeError(r.get("error"))
+                elif kind == "push":
+                    d, label = self._find(st.get("target", "any"))
+                    if "dx" in st or "dy" in st:  # relative: "push it 10 cm left"
+                        x, y = d.x + float(st.get("dx", 0)), d.y + float(st.get("dy", 0))
+                    else:
+                        x, y = float(st["x"]), float(st["y"])
+                    self._task_note(f"Pushing the {label} to {x * 100:.0f}, {y * 100:.0f} cm")
+                    r = sk.push(d.id, x, y)
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "pour":
+                    if st.get("target") and not sk.held:
+                        d, label = self._find(st["target"])
+                        self._do_pick(d, label, "touch")
+                    if "x" in st and "y" in st:
+                        px, py, where = float(st["x"]), float(st["y"]), f"at {float(st['x']) * 100:.0f}, {float(st['y']) * 100:.0f} cm"
+                    else:
+                        from arm_control.skills import TRAY
+                        px, py, where = TRAY[0], TRAY[1], "into the tray"
+                    self._task_note(f"Pouring it out {where}")
+                    r = sk.pour(px, py)
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                    if st.get("target") and st.get("put_back", True):
+                        self._task_note("Putting it back")
+                        r = sk.put_back()
+                        if not r.get("ok"):
+                            raise RuntimeError(r.get("error"))
                 elif kind == "undo":
                     self._task_note("Undoing the last move")
                     self._undo()
@@ -1193,6 +1262,10 @@ class WebControlNode(Node):
             self._log(kind, "bad", f"The {info.get('label', data['name'])} broke: squeezed too hard")
         elif kind == "handover":
             self._log(kind, "info", f"Holding out the {data.get('label') or 'object'}: pull it to take it")
+        elif kind == "pushed":
+            self._log(kind, "ok", f"Pushed the {data.get('label') or 'object'} {data.get('cm', '')} cm")
+        elif kind == "pouring":
+            self._log(kind, "info", f"Pouring out the {data.get('label') or 'object'}")
         elif kind == "handed_over":
             self._log(kind, "ok", f"Handed over the {data.get('label') or 'object'}")
         elif kind == "looked":

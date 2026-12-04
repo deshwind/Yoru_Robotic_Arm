@@ -1503,6 +1503,7 @@ poll((s) => {
   if (viewer) viewer.set({
     joints: jointMap(s.joint_names, s.joints, s.fingers),
     ghost: ghost ? jointMap(s.joint_names, ghost) : null, ghostBad, objects: s.objects || [], zones: s.zones || [],
+    pour: s.pouring || null,
   });
   $("fl").style.width = Math.min(100, f[0] / 20 * 100) + "%"; $("flv").textContent = fmt(f[0]) + " N";
   $("fr").style.width = Math.min(100, f[1] / 20 * 100) + "%"; $("frv").textContent = fmt(f[1]) + " N";

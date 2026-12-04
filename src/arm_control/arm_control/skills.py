@@ -87,6 +87,7 @@ class RobotSkills:
         # obstacles_fn (set by web_control in the simulator) gives exact object
         # positions; without it the last camera look is used.
         self.obstacles_fn: Optional[Callable[[], list]] = None
+        self.pouring: Optional[dict] = None  # while tipped over: what and where (the 3D view draws the stream)
         self.arm.planner = Planner()
         self.arm.world_update = self._update_world
         self.memory = self._load_memory()  # label -> what worked last time
@@ -124,6 +125,10 @@ class RobotSkills:
             self.notify("broken", {"name": msg.data})
 
     # ------------------------------------------------------------- moving safely
+    def name_of_entity(self, name: str) -> str:
+        """'soda can' for the simulator's 'can' (obstacle names are model names)."""
+        return getattr(self, "entity_labels", {}).get(name, name.replace("_", " "))
+
     def _update_world(self):
         """Tell the planner what's on the table, what's held, and how open the fingers are."""
         if self.obstacles_fn is not None:
@@ -378,7 +383,8 @@ class RobotSkills:
             if d.partial:  # cut off at the edge of the picture: measure it properly first
                 d = self._closer_look(d)
             if d.width > MAX_GRIP_WIDTH:
-                return {"ok": False, "error": f"object #{d.id} is {d.width * 1000:.0f} mm wide, the gripper opens to 74 mm"}
+                return {"ok": False, "error": f"it's {d.width * 1000:.0f} mm wide and the hand opens to 74 mm: "
+                                              "push it instead (drag it in the 3D view)"}
             auto = force_n is None
             force_n = 1.5 if auto else min(max(float(force_n), 0.5), 20.0)
             x, y, z, yaw = grasp_plan(d)
@@ -569,6 +575,17 @@ class RobotSkills:
             return {"ok": False, "error": "I don't know where that one came from"}
         if self.held:
             return {"ok": False, "error": "put down what I'm holding first"}
+        if m["kind"] == "push":  # push it back the way it came
+            self.detections[-1] = Detection(id=-1, x=m["to"][0], y=m["to"][1], height=m["height"],
+                                            length=m.get("length", m["width"]), width=m["width"], yaw=m.get("yaw", 0.0),
+                                            round=m.get("round", False), partial=False, color="", rgb=(0, 0, 0),
+                                            bbox=(0, 0, 0, 0), pixels=0)
+            undone = self.moves.pop()
+            res = self.push(-1, *m["from"])
+            if res.get("ok"):
+                self.moves.pop()
+                res["undone"] = undone
+            return res
         # Pick it "blind" from where it was put: the tray is hidden from object finding.
         d = Detection(id=-1, x=m["to"][0], y=m["to"][1], height=m["surface_z"] + m["height"], length=m["width"],
                       width=m["width"], yaw=m["yaw"], round=m["round"], partial=False, color="", rgb=(0, 0, 0),
@@ -590,6 +607,113 @@ class RobotSkills:
             self.moves.pop()  # the undo move itself isn't something to undo
             res["undone"] = undone
         return res
+
+    def push(self, object_id: int, x: float, y: float) -> dict:
+        """
+        Push a detected object so its centre ends up at (x, y): for things too
+        wide to grip. The hand makes a fist, comes down behind the object
+        (the camera, on one side of the hand, trailing), and pushes it along
+        a straight line, slowly.
+        """
+        with self.lock:
+            self.arm.reset_cancel()
+            d = self.detections.get(int(object_id))
+            if d is None:
+                return {"ok": False, "error": f"no object #{object_id}; look first"}
+            if self.held:
+                return {"ok": False, "error": "put down what I'm holding first"}
+            dx, dy = x - d.x, y - d.y
+            dist = math.hypot(dx, dy)
+            if dist < 0.01:
+                return {"ok": True, "pushed_m": 0.0}
+            if dist > 0.30:
+                return {"ok": False, "error": "that's too far to push in one go (30 cm at most)"}
+            ux, uy = dx / dist, dy / dist
+            # how far the object reaches back towards the hand, along the push
+            a = d.yaw
+            reach = abs(d.length / 2 * (ux * math.cos(a) + uy * math.sin(a))) + \
+                abs(d.width / 2 * (-ux * math.sin(a) + uy * math.cos(a)))
+            back = reach + 0.035  # start this far behind the centre: room for the fingers
+            sx, sy = d.x - ux * back, d.y - uy * back
+            z = min(max(0.035, d.height * 0.5 + 0.02), 0.06)  # fingertips low on its side
+            # Hand turn: the camera (on one side of the hand) trailing is best; turned
+            # a quarter either way if that would bump a neighbour. Checked before moving.
+            base = math.atan2(uy, ux)
+            self._update_world()
+            planner = self.arm.planner
+            allow = planner.names_near([(d.x, d.y)], 0.03) if planner else set()
+            yaw, hits = None, []
+            for yw in (base, base + math.pi / 2, base - math.pi / 2):
+                yw = (yw + math.pi) % (2 * math.pi) - math.pi
+                ik = solve_pose(sx, sy, z, 0.0, 0.0, yw, seed=self.arm.q)
+                hit = "out of reach" if not ik.success else (None if planner is None else planner.in_collision(
+                    ik.joints, parts_vs_objects=("arm", "forearm", "gripper"), allow=allow))
+                if hit is None:
+                    yaw = yw
+                    break
+                hits.append(hit)
+            if yaw is None:
+                what = next((h for h in hits if h != "out of reach"), None)
+                return {"ok": False, "error": "no room behind it for my hand" + (f": the {self.name_of_entity(what)} is in the way" if what else "")
+                        + "; try pushing it another way"}
+            self.arm.gripper_open(0)  # a fist
+            res = self._travel(sx, sy, z, yaw)
+            if not res.success:
+                self.arm.gripper_open(80, wait=False)
+                return {"ok": False, "error": f"can't get behind it: {res.message}"}
+            speed = self.arm.linear_speed
+            self.arm.linear_speed = 0.03  # slowly, so it slides instead of jumping
+            try:
+                # the closed fingers are ~1 cm thick, so they touch it after 2.5 cm:
+                # travel that much further for the object itself to move `dist`
+                travel = dist + (back - reach) - 0.01 + 0.006  # + the few mm it gives / slides back
+                ex, ey = sx + ux * travel, sy + uy * travel
+                res = self.arm.move_pose(ex, ey, z, yaw=yaw, straight=True, touching=[(d.x, d.y), (x, y)])
+                if not res.success:
+                    return {"ok": False, "error": f"can't push it there: {res.message}"}
+                self.arm.move_pose(ex - ux * 0.02, ey - uy * 0.02, z, yaw=yaw, straight=True, touching=[(x, y)])
+            finally:
+                self.arm.linear_speed = speed
+                cx, cy, cz = self.arm.tool_pose()[:3]
+                self.arm.move_pose(cx, cy, max(cz, self.safe_height()), yaw=yaw, straight=True, touching=[(x, y)])
+                self.arm.gripper_open(80, wait=False)
+            self.detections = {}  # it moved: look again before the next thing
+            self.moves.append({"label": self.name_of(d.x, d.y, top=d.height), "from": (d.x, d.y), "to": (x, y),
+                               "kind": "push", "surface_z": 0.0, "height": d.height, "width": d.width,
+                               "length": d.length, "yaw": d.yaw, "round": d.round})
+            self.notify("pushed", {"label": self.name_of(d.x, d.y, top=d.height), "cm": round(dist * 100)})
+            return {"ok": True, "pushed_m": round(dist, 3)}
+
+    def pour(self, x: float = TRAY[0], y: float = TRAY[1], hold_s: float = 2.0) -> dict:
+        """
+        Pour the held object out over (x, y), the tray by default: carry it
+        there upright, tip it forward round the line between the finger pads
+        (the natural hinge of a grip), hold it, and stand it up again.
+        """
+        with self.lock:
+            self.arm.reset_cancel()
+            if not self.held:
+                return {"ok": False, "error": "not holding anything to pour"}
+            # high enough that the object, swinging round the fingers, clears everything
+            z = max(0.22, self.safe_height())
+            res = self._travel(x, y, z)
+            if not res.success:
+                return {"ok": False, "error": f"can't get above ({x:.2f}, {y:.2f}): {res.message}"}
+            for tilt in (115, 100, 90, 75):  # as far as the arm can turn its wrist there
+                if solve_pose(x, y, z, 0.0, math.radians(tilt), 0.0, seed=self.arm.q).success:
+                    break
+            else:
+                return {"ok": False, "error": "can't tip the hand over there"}
+            hang = self.held["height"] - self.held["grasp_z"]  # the open top is above the fingers
+            self.pouring = {"label": self.held.get("label"), "x": x, "y": y, "top": hang}
+            self.notify("pouring", {"label": self.held.get("label")})
+            try:
+                self.arm.move_pose(x, y, z, 0.0, math.radians(tilt), 0.0, straight=True, seconds=2.5)
+                self.arm.sleep(hold_s)
+                self.arm.move_pose(x, y, z, 0.0, 0.0, 0.0, straight=True, seconds=2.0)
+            finally:
+                self.pouring = None
+            return {"ok": True, "tilt_deg": tilt}
 
     def handover(self, timeout: float = 30.0) -> dict:
         """

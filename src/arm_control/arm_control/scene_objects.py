@@ -45,6 +45,8 @@ KINDS: Dict[str, dict] = {
                 color=[0.80, 0.12, 0.12], mesh="can", break_force=18.0, surface=HARD),
     "tea_box": dict(label="tea box", shape="box", size=[0.06, 0.05, 0.05], mass=0.09,
                     color=[0.25, 0.55, 0.55], surface={"mu": 0.8, "kp": 2e5, "kd": 80}),
+    "lunch_box": dict(label="lunch box", shape="box", size=[0.13, 0.10, 0.05], mass=0.15,
+                      color=[0.95, 0.55, 0.15], surface={"mu": 0.5, "kp": 2e5, "kd": 80}),  # too wide to grip: push it
     "spool": dict(label="cotton spool", shape="cylinder", size=[0.022, 0.05], mass=0.04,
                   color=[0.90, 0.45, 0.60], surface=WOOD),
 }
