@@ -96,6 +96,8 @@ from arm_control import scene_objects
 from arm_control.stats import Stats
 from arm_control import drawing
 from arm_control.planning import obstacles_from_scene
+from arm_control.perception import image_to_base64
+import numpy as np
 
 try:  # the chat needs the `anthropic` package (pip install anthropic)
     from arm_control.agent import MODEL, ArmAgent
@@ -790,6 +792,81 @@ class WebControlNode(Node):
                 f"netsh interface portproxy add v4tov4 listenport={p} listenaddress=0.0.0.0 connectport={p} connectaddress=$ip"
                 for p in ports] + [f'New-NetFirewallRule -DisplayName "Yoru Arm" -Direction Inbound -LocalPort {",".join(map(str, ports))} -Protocol TCP -Action Allow'])
         return 200, {"url": url, "http_url": f"http://{ip}:{port}/phone.html" if ip else None, "qr": qr, "setup": setup}
+
+    # ---- your desk -> the robot's table (desk.py) ----------------------------
+    SHEET_AT = (0.35, 0.0)  # where the sheet goes on the robot's table (its middle)
+
+    def api_desk_scan(self, body):
+        """A photo of a sheet of paper with things on it -> what's on it (mm) + a preview."""
+        from arm_control import desk
+        from PIL import Image, ImageDraw
+
+        try:
+            data = str(body.get("image", ""))
+            raw = base64.b64decode(data.split(",", 1)[-1])
+            rgb = np.array(Image.open(io.BytesIO(raw)).convert("RGB"))
+        except (ValueError, OSError):
+            return 400, {"ok": False, "message": "send the photo as image: a data URL (JPEG or PNG)"}
+        found = desk.scan(rgb)
+        out = {"ok": found.corners is not None and bool(found.objects), "message": found.message,
+               "objects": [o.__dict__ for o in found.objects]}
+        if found.flat is not None:  # the straightened sheet, with what was found outlined
+            img = Image.fromarray(found.flat).convert("RGB")
+            dr = ImageDraw.Draw(img)
+            H = found.flat.shape[0]
+            for k, o in enumerate(found.objects, 1):
+                c, sn = math.cos(-o.yaw), math.sin(-o.yaw)
+                cx, cy = o.x_mm + found.flat.shape[1] / 2, H / 2 - o.y_mm
+                pts = [(cx + dx * c - dy * sn, cy + dx * sn + dy * c)
+                       for dx, dy in ((-o.length_mm / 2, -o.width_mm / 2), (o.length_mm / 2, -o.width_mm / 2),
+                                      (o.length_mm / 2, o.width_mm / 2), (-o.length_mm / 2, o.width_mm / 2))]
+                dr.polygon(pts, outline=(124, 102, 232), width=2)
+                dr.text((cx - 4, cy - 6), str(k), fill=(20, 20, 20))
+            out["preview"] = "data:image/jpeg;base64," + image_to_base64(img)
+        return 200, out
+
+    def api_desk_copy(self, body):
+        """Put twins of the scanned things on the robot's table, laid out like on the sheet (real size)."""
+        bad = self._scene_check()
+        if bad:
+            return bad
+        objs = body.get("objects") or []
+        if not objs:
+            return 400, {"ok": False, "message": "scan your desk first"}
+        if len(objs) > 8:
+            return 400, {"ok": False, "message": "8 things at most"}
+        sx, sy = self.SHEET_AT
+        # take away the twins of an earlier scan, and anything in the sheet's way
+        for o in list(self.scene):
+            if o.get("kind", "").startswith("desk_"):
+                self._remove_entity(o["name"])
+        with self._lock:
+            blocks, scene = dict(self._blocks), list(self.scene)
+        held = self.skills.arm.grip_state.get("grasped") or ""
+        for o in scene:
+            b = blocks.get(o["name"])
+            if b and o["name"] != held and not o.get("flat") and abs(b["x"] - sx) < 0.16 and abs(b["y"] - sy) < 0.2:
+                self._remove_entity(o["name"])
+        sheet = next((o for o in self.scene if o.get("kind") == "paper_sheet"), None)
+        if sheet is None:
+            name, label = scene_objects.unique_name("paper_sheet", [o["name"] for o in self.scene] + list(self._parked))
+            self._spawn_entity("paper_sheet", name, sx, sy, 0.0, label)
+        # sheet frame -> table: its long side runs left-right as you see it from the front of the table
+        made = []
+        for n, o in enumerate(objs, 1):
+            kind = scene_objects.add_desk_kind(n, o["shape"], o["length_mm"] / 1000, o["width_mm"] / 1000,
+                                               o["rgb"], o["colour"])
+            x, y = sx - o["y_mm"] / 1000, sy + o["x_mm"] / 1000
+            name, label = scene_objects.unique_name(kind, [s_["name"] for s_ in self.scene] + list(self._parked))
+            try:
+                name, label = self._spawn_entity(kind, name, x, y, o["yaw"] + math.pi / 2, scene_objects.KINDS[kind]["label"])
+            except RuntimeError as e:
+                return 500, {"ok": False, "message": str(e)}
+            made.append(label)
+        self.skills.detections = {}
+        self.skills.moves.clear()
+        self._log("scene", "info", f"Copied your desk: {', '.join(made)}")
+        return 200, {"ok": True, "message": f"put {len(made)} twin(s) on the robot's table (heights are a guess)", "made": made}
 
     def api_stats(self):
         return 200, self.stats.summary({k: dict(v) for k, v in self.skills.memory.items()})
@@ -1688,7 +1765,8 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
         "/api/scene/add": node.api_scene_add, "/api/scene/remove": node.api_scene_remove,
         "/api/scene/shuffle": node.api_scene_shuffle, "/api/scene/pile": node.api_scene_pile,
-        "/api/scene/drawing": node.api_scene_drawing, "/api/ink/clear": node.api_ink_clear, "/api/stats/clear": node.api_stats_clear,
+        "/api/scene/drawing": node.api_scene_drawing, "/api/ink/clear": node.api_ink_clear,
+        "/api/desk/scan": node.api_desk_scan, "/api/desk/copy": node.api_desk_copy, "/api/stats/clear": node.api_stats_clear,
     }
 
     class Handler(BaseHTTPRequestHandler):

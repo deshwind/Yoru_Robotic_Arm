@@ -52,6 +52,8 @@ KINDS: Dict[str, dict] = {
     "drawing_pad": dict(label="drawing pad", shape="box", size=[0.15, 0.20, 0.003], mass=0.2,
                         color=[0.97, 0.97, 0.95], surface={"mu": 1.0, "kp": 1e6, "kd": 100},
                         static=True, flat=True),  # paper: fixed in place, too thin to grip or bump
+    "paper_sheet": dict(label="sheet of paper", shape="box", size=[0.21, 0.297, 0.001], mass=0.01,
+                        color=[0.98, 0.98, 0.98], surface={"mu": 1.0, "kp": 1e6, "kd": 100}, static=True, flat=True),
     "spool": dict(label="cotton spool", shape="cylinder", size=[0.022, 0.05], mass=0.04,
                   color=[0.90, 0.45, 0.60], surface=WOOD),
 }
@@ -72,6 +74,19 @@ DEFAULT_SCENE: List[Tuple[str, float, float, float]] = [
 # (y > 0.235) and of the colour zones at the front (x < 0.24)
 FREE_X, FREE_Y = (0.25, 0.47), (-0.26, 0.20)
 GAP = 0.03  # space kept between objects: room for a finger on each side
+
+
+def add_desk_kind(n: int, shape: str, length: float, width: float, rgb, colour: str) -> str:
+    """A made-to-measure kind for a twin of something on your desk (desk.py). Returns its name."""
+    kind = f"desk_{n}"
+    tall = min(max(width, 0.02), 0.06)  # a photo from above can't see height: guess from the width
+    thing = "round thing" if shape == "round" else "block" if abs(length - width) < 0.012 else "box"
+    if shape == "round":
+        spec = dict(shape="cylinder", size=[round(max(length, width) / 2, 4), round(tall, 4)])
+    else:
+        spec = dict(shape="box", size=[round(length, 4), round(width, 4), round(tall, 4)])
+    KINDS[kind] = dict(label=f"{colour} {thing} from your desk", mass=0.05, color=[c / 255 for c in rgb], surface=WOOD, **spec)
+    return kind
 
 
 def height(o: dict) -> float:

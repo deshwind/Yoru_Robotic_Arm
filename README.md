@@ -200,6 +200,16 @@ The WSL IP can change after a reboot; run the first three lines again if it
 stops working. The QR code needs `pip install qrcode` (otherwise the address
 is shown as text).
 
+### Copy your desk
+
+Objects → **📷 Copy my desk** (or **Scan my desk** on the phone controller):
+lay a sheet of white A4 paper on your desk, put a few small things on it and
+photograph it from above. `desk.py` finds the sheet, straightens it (any
+angle works), and measures each thing on it in millimetres: position, size,
+twist, colour, round or box. Twins appear on the robot's table, real size,
+laid out like on your sheet, for the arm to pick up. (Heights are a guess: a
+photo from above can't see them.)
+
 ### Hand control (webcam)
 
 The ✋ button: move your hand in front of the webcam and the arm copies it

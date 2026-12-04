@@ -40,6 +40,11 @@
   <div class="row"><button class="btn primary" id="grip">Grip</button><button class="btn" id="open">Open hand</button></div>
   <button class="btn" id="tilt">&#128241; Tilt to steer</button>
   <div class="row"><button class="btn" id="home">Home</button><button class="btn" id="tidy">Tidy up</button></div>
+  <button class="btn" id="desk">&#128247; Scan my desk</button>
+  <div id="deskbox" hidden><video id="deskvideo" playsinline muted style="width:100%;border-radius:12px;background:#000"></video>
+    <div class="row" style="margin-top:8px"><button class="btn primary" id="deskshot">Take the picture</button><button class="btn" id="deskcancel">Cancel</button></div>
+    <img id="deskpreview" alt="" hidden style="width:100%;border-radius:12px;margin-top:8px"><div id="deskmsg" class="hint"></div>
+    <button class="btn primary" id="deskcopy" hidden style="width:100%;margin-top:8px">Put them on the robot's table</button></div>
   <div class="hint">Tilt mode: hold the phone flat, then tip it the way you want the hand to go.<br>STOP locks the arm; press it again to release.</div>
 </main>
 <script src="common.js"></script>
@@ -139,6 +144,31 @@
   // ---- buttons
   $("grip").onclick = () => api.gripper({ action: "grip", force_n: 3 });
   $("open").onclick = () => api.gripper({ action: "open" });
+  // ---- scan my desk with the back camera: twins appear on the robot's table
+  let camStream = null, found = [];
+  const stopCam = () => { if (camStream) camStream.getTracks().forEach((t) => t.stop()); camStream = null; };
+  $("desk").onclick = async () => {
+    $("deskbox").hidden = false; $("deskpreview").hidden = true; $("deskcopy").hidden = true;
+    $("deskmsg").textContent = "Lay a sheet of white paper on the desk, things on it, and point the camera down at it (all of the sheet in view).";
+    try {
+      camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment", width: 1280 }, audio: false });
+      $("deskvideo").srcObject = camStream; await $("deskvideo").play();
+    } catch (e) { $("deskmsg").textContent = window.isSecureContext ? "No camera: " + e.message : "The camera needs the https address (the QR code in the app)"; }
+  };
+  $("deskcancel").onclick = () => { stopCam(); $("deskbox").hidden = true; };
+  $("deskshot").onclick = async () => {
+    const vd = $("deskvideo"); if (!vd.videoWidth) return;
+    const c = document.createElement("canvas"); c.width = vd.videoWidth; c.height = vd.videoHeight; c.getContext("2d").drawImage(vd, 0, 0);
+    $("deskmsg").textContent = "Looking…";
+    const r = await api.post("/api/desk/scan", { image: c.toDataURL("image/jpeg", 0.9) });
+    $("deskmsg").textContent = r.message || "";
+    if (r.preview) { $("deskpreview").src = r.preview; $("deskpreview").hidden = false; }
+    found = r.objects || []; $("deskcopy").hidden = !found.length;
+  };
+  $("deskcopy").onclick = async () => {
+    const r = await api.post("/api/desk/copy", { objects: found });
+    $("deskmsg").textContent = r.message; if (r.ok) { stopCam(); $("deskcopy").hidden = true; }
+  };
   $("home").onclick = () => api.home();
   $("tidy").onclick = () => api.post("/api/task", { name: "Tidy up", steps: [{ do: "tidy" }] }).then((r) => msg(r.message, !r.ok));
   $("stop").onclick = async () => {

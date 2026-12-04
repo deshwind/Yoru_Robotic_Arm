@@ -261,6 +261,11 @@
   .phonepop img { width: 180px; height: 180px; image-rendering: pixelated; align-self: center; border-radius: 8px; background: #fff; padding: 6px; }
   .phonepop code, .phonepop pre { font-size: 11px; }
   .phonepop pre { background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-all; margin: 0; }
+  .deskbox { height: auto; max-height: 94vh; }
+  .deskcols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .deskcols video, .deskcols img { width: 100%; border-radius: 10px; background: #000; display: block; }
+  #desklist { margin: 8px 0; padding-left: 20px; font-size: 13px; } #desklist li { text-transform: capitalize; }
+  @media (max-width: 860px) { .deskcols { grid-template-columns: 1fr; } }
   .handpanel { position: fixed; left: 14px; bottom: 14px; z-index: 72; width: 280px; background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
   .hphead { display: flex; align-items: center; } .hphead .sp { flex: 1; }
   .hpview { position: relative; border-radius: 8px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
@@ -562,6 +567,16 @@
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
 <div class="pop scenepop" id="scenepop" hidden role="dialog" aria-label="Objects on the table"></div>
 <div class="pop phonepop" id="phonepop" hidden role="dialog" aria-label="Phone controller"></div>
+<div class="modal" id="deskview" hidden><section class="stats deskbox" role="dialog" aria-labelledby="desktitle">
+  <div class="statshead"><div><h2 id="desktitle">&#128247; Copy my desk</h2><div class="vsub">Lay a sheet of white A4 paper on your desk, put a few small things on it, and photograph it from above (all of the sheet in the picture). Twins of the things appear on the robot's table, real size.</div></div>
+    <span class="sp"></span><button class="ibtn" id="deskclose" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="statsbody deskbody">
+    <div class="deskcols"><div><video id="deskvideo" playsinline muted></video><canvas id="deskcanvas" hidden></canvas>
+      <div class="row" style="gap:8px;margin-top:8px"><button class="btn primary" id="deskshot">Take the picture</button><label class="btn">Or choose a photo&hellip;<input type="file" id="deskfile" accept="image/*" hidden></label></div>
+      <div class="vsub" style="margin-top:6px">Tip: the phone controller (&#128241; button) can scan with the phone's back camera, which is easier to point down at a desk.</div></div>
+    <div><img id="deskpreview" alt="The sheet, straightened, with what was found" hidden><div id="deskmsg" class="vsub"></div><ol id="desklist"></ol>
+      <button class="btn primary" id="deskcopy" hidden>Put them on the robot's table</button></div></div>
+  </div></section></div>
 <div class="handpanel" id="handpanel" hidden role="dialog" aria-label="Hand control">
   <div class="hphead"><b>&#9995; Hand control</b><span class="sp"></span><button class="ibtn" id="handclose" title="Stop hand control"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="hpview"><video id="handvideo" playsinline muted></video><canvas id="handoverlay"></canvas></div>
@@ -594,6 +609,50 @@
 <script src="stats.js" defer></script>
 <script src="hand.js" defer></script>
 <script>
+// ===================================================== copy my desk ====
+let deskStream = null, deskFound = null;
+async function openDesk() {
+  $("deskview").hidden = false;
+  $("deskmsg").textContent = ""; $("desklist").innerHTML = ""; $("deskpreview").hidden = true; $("deskcopy").hidden = true;
+  try {
+    deskStream = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 }, audio: false });
+    $("deskvideo").srcObject = deskStream; await $("deskvideo").play();
+  } catch (e) { $("deskmsg").textContent = "No camera here: choose a photo instead."; }
+}
+function closeDesk() { $("deskview").hidden = true; if (deskStream) deskStream.getTracks().forEach((t) => t.stop()); deskStream = null; }
+async function deskScan(dataUrl) {
+  $("deskmsg").textContent = "Looking…";
+  const r = await api.post("/api/desk/scan", { image: dataUrl });
+  $("deskmsg").textContent = r.message || "";
+  if (r.preview) { $("deskpreview").src = r.preview; $("deskpreview").hidden = false; }
+  deskFound = r.objects || [];
+  $("desklist").innerHTML = "";
+  for (const o of deskFound) {
+    const li = document.createElement("li");
+    li.textContent = `${o.colour} ${o.shape === "round" ? "round thing" : "box"}, ${Math.round(o.length_mm)} × ${Math.round(o.width_mm)} mm`;
+    $("desklist").appendChild(li);
+  }
+  $("deskcopy").hidden = !deskFound.length;
+}
+window.addEventListener("DOMContentLoaded", () => {
+  $("deskclose").onclick = closeDesk;
+  $("deskshot").onclick = () => {
+    const v = $("deskvideo"), c = $("deskcanvas");
+    if (!v.videoWidth) return toast("warn", "No camera picture: choose a photo instead");
+    c.width = v.videoWidth; c.height = v.videoHeight; c.getContext("2d").drawImage(v, 0, 0);
+    deskScan(c.toDataURL("image/jpeg", 0.9));
+  };
+  $("deskfile").onchange = () => {
+    const f = $("deskfile").files[0];
+    if (!f) return;
+    const rd = new FileReader(); rd.onload = () => deskScan(rd.result); rd.readAsDataURL(f);
+  };
+  $("deskcopy").onclick = async () => {
+    const r = await api.post("/api/desk/copy", { objects: deskFound });
+    toast(r.ok ? "ok" : "warn", r.message);
+    if (r.ok) closeDesk();
+  };
+});
 // ================================================== phone controller ====
 window.addEventListener("DOMContentLoaded", () => {
   $("phonebtn").onclick = async (e) => {
@@ -941,7 +1000,7 @@ $("q-scene").onclick = async (e) => {
     <div class="lbl">Add one (it goes to a free spot)</div>
     <div class="kinds">${kinds.map((k) => `<button class="btn chipbtn" data-kind="${esc(k.kind)}" title="${esc(k.label)}${k.fragile ? " (breaks if squeezed too hard)" : ""}"><i style="background:${rgb(k.color)}"></i>${esc(k.label)}</button>`).join("")}</div>
     <div style="font-size:11.5px;color:var(--muted)">To take one away, click it in the 3D view and choose Remove.</div>
-    <div class="row"><button class="btn wide" id="sc-shuffle" title="Move everything to new random places">&#128256; Shuffle</button><button class="btn wide" id="sc-draw" title="Put the drawing pad and the marker pen on the table, moving things out of the way">&#9999;&#65039; Set up for drawing</button><button class="btn wide" id="sc-clearink" title="A clean sheet">Clear drawing</button><button class="btn wide" id="sc-pile" title="Two blocks side by side and one across them: the arm takes the top one first">&#129521; Make a pile</button><button class="btn wide" id="sc-reset" title="The starting table: added objects go, removed ones come back">&#8635; Reset table</button></div>`;
+    <div class="row"><button class="btn wide" id="sc-shuffle" title="Move everything to new random places">&#128256; Shuffle</button><button class="btn wide" id="sc-desk" title="Photograph things on a sheet of paper on your desk: twins appear on the robot's table">&#128247; Copy my desk</button><button class="btn wide" id="sc-draw" title="Put the drawing pad and the marker pen on the table, moving things out of the way">&#9999;&#65039; Set up for drawing</button><button class="btn wide" id="sc-clearink" title="A clean sheet">Clear drawing</button><button class="btn wide" id="sc-pile" title="Two blocks side by side and one across them: the arm takes the top one first">&#129521; Make a pile</button><button class="btn wide" id="sc-reset" title="The starting table: added objects go, removed ones come back">&#8635; Reset table</button></div>`;
   p.hidden = false;
   const r = $("q-scene").getBoundingClientRect();
   p.style.left = Math.max(10, Math.min(window.innerWidth - 330, r.left)) + "px";
@@ -952,6 +1011,7 @@ $("q-scene").onclick = async (e) => {
     b.disabled = false;
     if (!res.ok) toast("warn", res.message);
   }));
+  $("sc-desk").onclick = () => { p.hidden = true; openDesk(); };
   $("sc-draw").onclick = async () => { const res = await api.post("/api/scene/drawing"); toast(res.ok ? "ok" : "warn", res.message); };
   $("sc-clearink").onclick = () => api.post("/api/ink/clear");
   $("sc-pile").onclick = async () => { const res = await api.post("/api/scene/pile"); if (!res.ok) toast("warn", res.message); };
