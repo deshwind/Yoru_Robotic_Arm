@@ -1165,7 +1165,7 @@ const onResult = (el) => (res, sent) => {
   if (res.target) ghost = res.target;
   if (res.ok && sent && "roll" in sent) targetPose = sent;
   say(el, res.ok, res.ok ? (res.target ? `ok  joints=[${res.target.map((v) => fmt(v, 0)).join(", ")}]` : res.message) : res.message);
-  if (!res.ok && mode === "simple") toast("warn", res.message);
+  if (!res.ok && (mode === "simple" || res.collision)) toast("warn", res.message); // collisions: always say why
 };
 const stream = streamer(api.pose, 80, onResult($("tmsg")));
 function onTeleop() { if ($("auto").checked) stream(target()); }
