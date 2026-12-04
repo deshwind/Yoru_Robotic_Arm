@@ -47,6 +47,11 @@ KINDS: Dict[str, dict] = {
                     color=[0.25, 0.55, 0.55], surface={"mu": 0.8, "kp": 2e5, "kd": 80}),
     "lunch_box": dict(label="lunch box", shape="box", size=[0.13, 0.10, 0.05], mass=0.15,
                       color=[0.95, 0.55, 0.15], surface={"mu": 0.5, "kp": 2e5, "kd": 80}),  # too wide to grip: push it
+    "marker": dict(label="marker pen", shape="cylinder", size=[0.011, 0.10], mass=0.02,
+                   color=[0.12, 0.16, 0.35], surface={"mu": 1.2, "kp": 1e6, "kd": 100}),  # stands on its cap
+    "drawing_pad": dict(label="drawing pad", shape="box", size=[0.15, 0.20, 0.003], mass=0.2,
+                        color=[0.97, 0.97, 0.95], surface={"mu": 1.0, "kp": 1e6, "kd": 100},
+                        static=True, flat=True),  # paper: fixed in place, too thin to grip or bump
     "spool": dict(label="cotton spool", shape="cylinder", size=[0.022, 0.05], mass=0.04,
                   color=[0.90, 0.45, 0.60], surface=WOOD),
 }
@@ -127,8 +132,9 @@ def model_sdf(kind: str, name: str, x: float, y: float, yaw: float = 0.0) -> str
         plugin = (f'\n      <plugin name="fragile_{name}" filename="libarm_fragile.so">'
                   f'<break_force>{o["break_force"]}</break_force><robot_model>learn_arm</robot_model>'
                   f'<broken_color>0.30 0.26 0.26 1</broken_color></plugin>')
+    static = "\n      <static>true</static>" if o.get("static") else ""
     return f"""
-    <model name="{name}">
+    <model name="{name}">{static}
       <pose>{x:.4f} {y:.4f} {TABLE_H + h / 2:.4f} 0 0 {yaw:.4f}</pose>
       <link name="link">
         <inertial><mass>{o['mass']}</mass>
@@ -157,7 +163,7 @@ def scene_entry(kind: str, name: str, label: Optional[str] = None) -> dict:
     return {
         "name": name, "kind": kind, "label": label or o["label"], "shape": o["shape"], "size": o["size"],
         "height": height(o), "color": o["color"], "alpha": o.get("alpha", 1.0),
-        "fragile": bool(o.get("break_force")),
+        "fragile": bool(o.get("break_force")), "flat": bool(o.get("flat")),
         "mesh": f"/meshes/{o['mesh']}.json" if "mesh" in o else None,
     }
 

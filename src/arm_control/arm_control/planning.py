@@ -198,13 +198,13 @@ class Planner:
         return {o.name for o in self.obstacles
                 if any(math.hypot(o.xy[0] - x, o.xy[1] - y) < radius for x, y in points)}
 
-    def straight_line_blocked(self, path, ends) -> Optional[str]:
+    def straight_line_blocked(self, path, ends, extra_allow=()) -> Optional[str]:
         """
         For straight-line moves (down onto / up from things): the arm and the
         gripper body must stay clear of everything except the object at
         either end of the line (the one being picked or put down on).
         """
-        allow = self.names_near(ends)
+        allow = self.names_near(ends) | set(extra_allow)
         for q in path:
             hit = self.in_collision(q, parts_vs_objects=("arm", "forearm", "gripper"), allow=allow)
             if hit and hit != "joint limits":

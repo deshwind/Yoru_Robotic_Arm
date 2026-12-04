@@ -87,6 +87,7 @@ class RobotSkills:
         # obstacles_fn (set by web_control in the simulator) gives exact object
         # positions; without it the last camera look is used.
         self.obstacles_fn: Optional[Callable[[], list]] = None
+        self.drawing = False  # while the pen is going over the paper
         self.pouring: Optional[dict] = None  # while tipped over: what and where (the 3D view draws the stream)
         self.arm.planner = Planner()
         self.arm.world_update = self._update_world
@@ -708,6 +709,51 @@ class RobotSkills:
                                "length": d.length, "yaw": d.yaw, "round": d.round})
             self.notify("pushed", {"label": self.name_of(d.x, d.y, top=d.height), "cm": round(dist * 100)})
             return {"ok": True, "pushed_m": round(dist, 3)}
+
+    def draw(self, strokes, pad, speed: float = 0.04) -> dict:
+        """
+        Draw strokes (lists of (u, v) in metres: u to the right, v up, for a
+        person standing in front of the table facing the robot) on the pad
+        at pad = (x, y, yaw, top_z), with the marker the hand is holding.
+        The tip hangs `grasp_z` below tool0 (it stood on the table when
+        picked up), so the hand keeps tool0 that far above the paper.
+        """
+        with self.lock:
+            self.arm.reset_cancel()
+            if not self.held or "marker" not in (self.held.get("label") or "") and "pen" not in (self.held.get("label") or ""):
+                return {"ok": False, "error": "I need to be holding the marker pen"}
+            px, py, pyaw, top = pad
+            c, sn = math.cos(pyaw), math.sin(pyaw)
+
+            def world(u, v):  # right = +y, up = -x (turned with the pad)
+                return px + (-v) * c - u * sn, py + (-v) * sn + u * c
+
+            hang = self.held["grasp_z"]
+            z_down = top + hang + 0.0008  # tip just touching the paper
+            z_up = z_down + 0.015
+            allow = ("table",)
+            self.drawing = True
+            try:
+                for k, stroke in enumerate(strokes):
+                    pts = [world(u, v) for u, v in stroke]
+                    x0, y0 = pts[0]
+                    if k == 0:
+                        res = self._travel(x0, y0, z_up)
+                    else:
+                        res = self.arm.move_pose(x0, y0, z_up, straight=True, allow=allow)
+                    if res.success:
+                        res = self.arm.move_pose(x0, y0, z_down, straight=True, allow=allow, seconds=0.5)
+                    if res.success and len(pts) > 1:
+                        res = self.arm.move_path([(x, y, z_down) for x, y in pts[1:]], speed=speed, allow=allow)
+                    self.arm.move_pose(*self.arm.tool_pose()[:2], z_up, straight=True, allow=allow, seconds=0.5)
+                    if not res.success:
+                        return {"ok": False, "error": f"can't draw there: {res.message}"}
+            finally:
+                self.drawing = False
+            cx, cy = self.arm.tool_pose()[:2]
+            self.arm.move_pose(cx, cy, max(self.safe_height(), z_up), straight=True, allow=allow)
+            self.notify("drew", {"strokes": len(strokes)})
+            return {"ok": True, "strokes": len(strokes)}
 
     def pour(self, x: float = TRAY[0], y: float = TRAY[1], hold_s: float = 2.0) -> dict:
         """

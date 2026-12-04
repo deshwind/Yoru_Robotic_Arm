@@ -94,6 +94,7 @@ from arm_control.arm_client import Cancelled
 from arm_control.skills import RobotSkills
 from arm_control import scene_objects
 from arm_control.stats import Stats
+from arm_control import drawing
 from arm_control.planning import obstacles_from_scene
 
 try:  # the chat needs the `anthropic` package (pip install anthropic)
@@ -200,6 +201,7 @@ class WebControlNode(Node):
         # the starting objects: reset brings exactly these back (scene editor)
         self._default_scene = [dict(o) for o in self.scene]
         self._parked = {}  # name -> kind of objects taken off the table (parked on the floor)
+        self.ink, self._ink_version, self._ink_pen_down = [], 0, False  # what the marker drew
         self.stats = Stats()  # what the arm has done, for the Stats page
         self._scene_version = 0
 
@@ -260,6 +262,7 @@ class WebControlNode(Node):
             self._delete = self.create_client(DeleteEntity, "/delete_entity", callback_group=cb)
             self._SpawnReq, self._DeleteReq = SpawnEntity.Request, DeleteEntity.Request
             self.create_timer(0.2, self._poll_blocks, callback_group=cb)
+            self.create_timer(0.05, self._track_ink, callback_group=cb)
         except ImportError:
             pass
 
@@ -323,6 +326,102 @@ class WebControlNode(Node):
         self._pub.publish(single_point_trajectory(q, travel_time(current, q, max_speed)))
         return q
 
+    # ---- drawing ------------------------------------------------------------
+    def _pad(self):
+        """(x, y, yaw, top z) of the drawing pad on the table, or None."""
+        with self._lock:
+            o = next((o for o in self.scene if o.get("kind") == "drawing_pad"), None)
+            b = self._blocks.get(o["name"]) if o else None
+        if not b:
+            return None
+        qx, qy, qz, qw = b["q"]
+        return b["x"], b["y"], math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz)), b["z"] + o["height"] / 2
+
+    def _track_ink(self):
+        """20 Hz: where the held marker's tip touches the pad, it leaves a line (the simulator can't draw)."""
+        held = self.skills.held or {}
+        label = held.get("label") or ""
+        with self._lock:
+            q = self._q
+        pad = self._pad() if q is not None and ("marker" in label or "pen" in label) else None
+        if pad is None:
+            self._ink_pen_down = False
+            return
+        T = forward_kinematics(q)
+        tip = T[:3, 3] + T[:3, 2] * held["grasp_z"]
+        px, py, yaw, top = pad
+        c, s = math.cos(yaw), math.sin(yaw)
+        lx, ly = c * (tip[0] - px) + s * (tip[1] - py), -s * (tip[0] - px) + c * (tip[1] - py)
+        down = abs(lx) < 0.075 and abs(ly) < 0.10 and tip[2] - top < 0.004
+        if not down:
+            self._ink_pen_down = False
+            return
+        p = [round(float(tip[0]), 4), round(float(tip[1]), 4)]
+        with self._lock:
+            if not self._ink_pen_down or not self.ink:
+                self.ink.append([p])
+            elif math.dist(self.ink[-1][-1], p) > 0.001:
+                self.ink[-1].append(p)
+            else:
+                return
+            self._ink_pen_down = True
+            self._ink_version += 1
+
+    def api_ink(self):
+        pad = self._pad()
+        with self._lock:
+            return 200, {"strokes": [list(s) for s in self.ink], "z": pad[3] if pad else 0.003,
+                         "version": self._ink_version}
+
+    def api_ink_clear(self, _body=None):
+        with self._lock:
+            self.ink = []
+            self._ink_version += 1
+        return 200, {"ok": True, "message": "drawing cleared"}
+
+    def api_scene_drawing(self, _body):
+        """Lay out the drawing pad and the marker pen, moving anything in their way."""
+        bad = self._scene_check()
+        if bad:
+            return bad
+        pad_xy, pen_xy = (0.34, -0.03), (0.25, 0.13)
+        for kind, (x, y) in (("drawing_pad", pad_xy), ("marker", pen_xy)):
+            o = next((o for o in self.scene if o.get("kind") == kind), None)
+            if o is None:
+                name, label = scene_objects.unique_name(kind, [o["name"] for o in self.scene] + list(self._parked))
+                self._spawn_entity(kind, name, x, y, 0.0, label)
+            else:
+                self._set_pose(o["name"], x, y, o["height"] / 2, [0.0, 0.0, 0.0, 1.0])
+                with self._lock:
+                    self._blocks[o["name"]] = {"x": x, "y": y, "z": o["height"] / 2, "q": [0.0, 0.0, 0.0, 1.0]}
+        # anything on or next to the pad or the pen goes somewhere else
+        keep_out = [(pad_xy[0], pad_xy[1], 0.13), (pen_xy[0], pen_xy[1], 0.03)]
+        held = self.skills.arm.grip_state.get("grasped") or ""
+        with self._lock:
+            blocks, scene = dict(self._blocks), list(self.scene)
+        placed = list(keep_out)
+        moved = 0
+        for o in scene:
+            if o.get("kind") in ("drawing_pad", "marker") or o["name"] == held or o["name"] not in blocks:
+                continue
+            b, kind = blocks[o["name"]], o.get("kind", o["name"])
+            r = scene_objects.footprint(scene_objects.KINDS[kind]) if kind in scene_objects.KINDS else 0.04
+            if all(math.hypot(b["x"] - x, b["y"] - y) > rr + r + 0.02 for x, y, rr in keep_out):
+                placed.append((b["x"], b["y"], r))
+                continue
+            spot = scene_objects.free_spot(kind, placed) if kind in scene_objects.KINDS else None
+            if spot is None:
+                self._remove_entity(o["name"])  # no room: off the table it goes
+            else:
+                self._set_pose(o["name"], *spot, o["height"] / 2, b["q"])
+                placed.append((*spot, r))
+            moved += 1
+        self.skills.detections = {}
+        self.skills.moves.clear()
+        self.api_ink_clear()
+        self._log("scene", "info", "Set up for drawing: the pad and the marker are on the table")
+        return 200, {"ok": True, "message": f"ready to draw (moved {moved} thing(s) out of the way)"}
+
     def _pour_stream(self, q):
         """While pouring: where the open top of the held object is, and whether it's tipped enough to flow."""
         p = self.skills.pouring
@@ -339,7 +438,8 @@ class WebControlNode(Node):
         with self._lock:
             blocks, scene = dict(self._blocks), list(self.scene)
         held = self.skills.arm.grip_state.get("grasped") or ""
-        objs = [{"name": n, **b} for n, b in blocks.items() if n != held]
+        flat = {o["name"] for o in scene if o.get("flat")}
+        objs = [{"name": n, **b} for n, b in blocks.items() if n != held and n not in flat]
         self.skills.entity_labels = {o["name"]: o["label"] for o in scene}
         return obstacles_from_scene(objs, {o["name"]: o for o in scene})
 
@@ -394,6 +494,7 @@ class WebControlNode(Node):
             "careful": self.skills.careful,
             "handover_waiting": self.skills.handover_waiting,
             "pouring": self._pour_stream(q),
+            "ink_version": self._ink_version,
             "memory": self.skills.memory,
             "undo": ({"label": self.skills.moves[-1].get("label"), "kind": self.skills.moves[-1]["kind"]}
                      if self.skills.moves else None),
@@ -570,6 +671,7 @@ class WebControlNode(Node):
             self._scene_version += 1
         self.skills.mend_objects()
         self.skills.moves.clear()
+        self.api_ink_clear()
         self.skills.held, self.skills.detections = None, {}
         self._zone_used = {}
         self._log("reset", "info", "Table reset: every object back in its place")
@@ -840,7 +942,7 @@ class WebControlNode(Node):
 
     # ---- tasks: routines, voice commands, tidy up ------------------------------
     STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "grip", "move", "home", "wait", "tidy", "sort",
-                  "stack", "tower", "handover", "undo", "pour", "push"}
+                  "stack", "tower", "handover", "undo", "pour", "push", "draw"}
     # Sorting zones at the front of the table: colour -> y, two slots each (x)
     SORT_ZONES = {"red": -0.25, "green": -0.12, "blue": 0.01, "other": 0.14}
     SORT_SLOTS_X = (0.21, 0.13)  # 8 cm apart: room for the hand beside a can
@@ -994,6 +1096,28 @@ class WebControlNode(Node):
                     r = sk.handover()
                     if not r.get("ok"):
                         raise RuntimeError(r.get("error"))
+                elif kind == "draw":
+                    pad = self._pad()
+                    if pad is None:
+                        raise RuntimeError("there's no drawing pad on the table (Objects → Set up for drawing)")
+                    if st.get("text"):
+                        strokes, what = drawing.text_strokes(str(st["text"])), f"Writing “{str(st['text']).upper()}”"
+                    else:
+                        shape = str(st.get("shape", "star"))
+                        strokes, what = drawing.shape_strokes(shape), f"Drawing a {shape}"
+                    held = (sk.held or {}).get("label") or ""
+                    if "marker" not in held and "pen" not in held:
+                        d, label = self._find("marker")
+                        self._do_pick(d, label, "touch")
+                    self._task_note(what)
+                    r = sk.draw(strokes, pad)
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                    if st.get("put_back", True):
+                        self._task_note("Putting the pen back")
+                        r = sk.put_back()
+                        if not r.get("ok"):
+                            raise RuntimeError(r.get("error"))
                 elif kind == "push":
                     d, label = self._find(st.get("target", "any"))
                     if "dx" in st or "dy" in st:  # relative: "push it 10 cm left"
@@ -1323,6 +1447,8 @@ class WebControlNode(Node):
             self._log(kind, "bad", f"The {info.get('label', data['name'])} broke: squeezed too hard")
         elif kind == "handover":
             self._log(kind, "info", f"Holding out the {data.get('label') or 'object'}: pull it to take it")
+        elif kind == "drew":
+            self._log(kind, "ok", "Finished drawing")
         elif kind == "pushed":
             self._log(kind, "ok", f"Pushed the {data.get('label') or 'object'} {data.get('cm', '')} cm")
         elif kind == "pouring":
@@ -1521,7 +1647,7 @@ class WebControlNode(Node):
 def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
     routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics, "/api/robot": node.api_robot,
                   "/api/scene": node.api_scene, "/api/scene/kinds": node.api_scene_kinds,
-                  "/api/stats": node.api_stats}
+                  "/api/stats": node.api_stats, "/api/ink": node.api_ink}
     images = {"/api/camera.jpg": node.camera_jpeg, "/api/camera/annotated.jpg": node.annotated_jpeg}
     routes_post = {
         "/api/pose": node.api_pose, "/api/joints": node.api_joints, "/api/stop": node.api_stop,
@@ -1536,7 +1662,8 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/record": node.api_record, "/api/settings": node.api_settings, "/api/project": node.api_project,
         "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
         "/api/scene/add": node.api_scene_add, "/api/scene/remove": node.api_scene_remove,
-        "/api/scene/shuffle": node.api_scene_shuffle, "/api/scene/pile": node.api_scene_pile, "/api/stats/clear": node.api_stats_clear,
+        "/api/scene/shuffle": node.api_scene_shuffle, "/api/scene/pile": node.api_scene_pile,
+        "/api/scene/drawing": node.api_scene_drawing, "/api/ink/clear": node.api_ink_clear, "/api/stats/clear": node.api_stats_clear,
     }
 
     class Handler(BaseHTTPRequestHandler):

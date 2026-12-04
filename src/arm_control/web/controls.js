@@ -58,6 +58,7 @@
       case "tower": return "Build a tower with the blocks";
       case "handover": return st.target ? `Hand me the ${st.target}` : "Hand it to me";
       case "undo": return "Undo the last move";
+      case "draw": return st.text ? `Write “${String(st.text).toUpperCase()}” with the marker` : `Draw a ${st.shape} with the marker`;
       case "pour": return `Pour out the ${st.target || "thing it's holding"} into the tray`;
       case "push": return "dx" in st || "dy" in st
         ? `Push the ${st.target} ${pushWords(st)}`
@@ -132,6 +133,10 @@
           <option value="">Put it on top of&hellip;</option>${bases.map((o) => `<option>${esc(o.label)}</option>`).join("")}</select>` : "";
       const tooWide = d.width > MAX_GRIP;
       const pourable = /glass|can|cup|mug|bottle/i.test(d.label || "");
+      const pen = /marker|pen/i.test(d.label || "");
+      const drawSel = pen ? `<select class="btn" data-a="draw" aria-label="Draw" title="Pick up the marker and draw on the pad">
+          <option value="">Draw&hellip;</option><option>star</option><option>heart</option><option>circle</option><option>square</option>
+          <option>triangle</option><option>spiral</option><option value="@text">Write a word&hellip;</option></select>` : "";
       const c = document.createElement("div");
       c.className = "card" + (isBroken ? " broken" : "");
       c.innerHTML = `<img src="/api/objects/${d.id}.jpg?k=${stamp}" alt="${esc(name)}">
@@ -140,7 +145,7 @@
         ${learned}
         ${tooWide ? `<div class="acts"><span class="sz">Too wide to grip (${Math.round(d.width * 1000)} mm, the hand opens to 74): drag it in the 3D view to push it</span></div></div>`
           : `<div class="acts"><button class="btn primary" data-a="tray" title="Pick it up by touch and put it in the tray">Tray</button><button class="btn" data-a="pick" title="Pick it up by touch and hold it">Pick up</button>
-          ${d.label ? '<button class="btn" data-a="give" title="Pick it up and hold it out for you to take">Hand me</button>' : ""}${pourable ? '<button class="btn" data-a="pour" title="Pick it up, pour it out over the tray and put it back">Pour</button>' : ""}${stackSel}</div></div>`}`;
+          ${d.label ? '<button class="btn" data-a="give" title="Pick it up and hold it out for you to take">Hand me</button>' : ""}${pourable ? '<button class="btn" data-a="pour" title="Pick it up, pour it out over the tray and put it back">Pour</button>' : ""}${pen ? drawSel : stackSel}</div></div>`}`;
       c.querySelectorAll("button[data-a]").forEach((b) => (b.onclick = () => {
         const target = d.label || "any";
         if (b.dataset.a === "give") return runTask(`Hand me the ${name}`, [{ do: "handover", target }]);
@@ -149,6 +154,16 @@
         if (b.dataset.a === "tray") steps.push({ do: "tray" });
         runTask(`${b.dataset.a === "tray" ? "Put in tray" : "Pick up"}: ${name}`, steps);
       }));
+      const dsel = c.querySelector("select[data-a=draw]");
+      if (dsel) dsel.onchange = () => {
+        let v = dsel.value;
+        dsel.value = "";
+        if (!v) return;
+        if (v === "@text") {
+          v = (prompt("What should I write? (up to 12 letters or digits)", "YORU ARM") || "").trim();
+          if (v) runTask(`Write ${v.toUpperCase()}`, [{ do: "draw", text: v }]);
+        } else runTask(`Draw a ${v}`, [{ do: "draw", shape: v }]);
+      };
       const sel = c.querySelector("select[data-a=stack]");
       if (sel) sel.onchange = () => {
         if (sel.value) runTask(`Stack the ${name} on the ${sel.value}`, [{ do: "stack", target: d.label, on: sel.value }]);
@@ -197,6 +212,8 @@
     { name: "Red block on the blue block", steps: [{ do: "stack", target: "red block", on: "blue block" }] },
     { name: "Hand me the sponge", steps: [{ do: "handover", target: "sponge" }] },
     { name: "Pour the glass into the tray", steps: [{ do: "pour", target: "glass" }] },
+    { name: "Draw a star", steps: [{ do: "draw", shape: "star" }] },
+    { name: "Write YORU", steps: [{ do: "draw", text: "YORU" }] },
   ];
   const loadMine = () => { try { return JSON.parse(store.get("routines", "[]")); } catch (e) { return []; } };
   const saveMine = (list) => store.set("routines", JSON.stringify(list));
@@ -263,7 +280,7 @@
           <option value="tidy">Tidy up</option><option value="sort">Sort by colour</option>
           <option value="stack">Stack ... on ...</option><option value="tower">Build a tower</option>
           <option value="handover">Hand me...</option><option value="undo">Undo the last move</option>
-          <option value="pour">Pour out...</option><option value="push">Push...</option></select>
+          <option value="pour">Pour out...</option><option value="push">Push...</option><option value="draw">Draw...</option></select>
         <span id="e-params" class="addrow"></span>
         <button class="btn" id="e-add">Add</button>
       </div>
@@ -275,6 +292,8 @@
           <select id="e-grip" aria-label="Grip"><option value="touch">by touch</option><option value="2.5">gently</option><option value="6">normally</option><option value="12">firmly</option></select>`
         : t === "place" ? `<label>x <input type="number" id="e-x" value="35" step="1" style="width:64px"> cm</label><label>y <input type="number" id="e-y" value="0" step="1" style="width:64px"> cm</label>`
         : t === "stack" ? `<select id="e-obj" aria-label="Which object">${objOpts}</select> on <select id="e-on" aria-label="On top of">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>`
+        : t === "draw" ? `<select id="e-shape" aria-label="What to draw"><option>star</option><option>heart</option><option>circle</option><option>square</option><option>triangle</option><option>spiral</option><option value="@text">a word:</option></select>
+            <input type="text" id="e-text" placeholder="YORU" maxlength="12" style="width:90px" aria-label="Word to write">`
         : t === "pour" ? `<select id="e-obj" aria-label="Which object">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select> into the tray`
         : t === "push" ? `<select id="e-obj" aria-label="Which object">${labels().map((l) => `<option>${esc(l)}</option>`).join("")}</select>
             <input type="number" id="e-cm" value="8" min="2" max="30" step="1" style="width:56px" aria-label="Centimetres"> cm
@@ -306,6 +325,7 @@
       if (t === "stack") { st.target = $("e-obj").value; st.on = $("e-on").value; if (!st.on) return toast("info", "Press Look first so I know what's on the table."); }
       if (t === "handover" && $("e-obj").value) st.target = $("e-obj").value;
       if (t === "pour") st.target = $("e-obj").value;
+      if (t === "draw") { if ($("e-shape").value === "@text") st.text = $("e-text").value.trim() || "YORU"; else st.shape = $("e-shape").value; }
       if (t === "push") {
         const [ux, uy] = DIRS[$("e-dir").value], cm = +$("e-cm").value / 100;
         Object.assign(st, { target: $("e-obj").value, dx: +(ux * cm).toFixed(3), dy: +(uy * cm).toFixed(3) });
@@ -344,6 +364,10 @@
     if (/\b(tidy|clean up|clear the table)\b/.test(t)) return { name: "Tidy up", steps: [{ do: "tidy" }] };
     if (/\b(sort|organi[sz]e)\b/.test(t)) return { name: "Sort by colour", steps: [{ do: "sort" }] };
     if (/\b(undo|take that back)\b/.test(t)) return { name: "Undo", steps: [{ do: "undo" }] };
+    const draw = t.match(/\b(?:draw|sketch)\b\s+(?:a|an|me a)?\s*(star|heart|circle|square|triangle|spiral)\b/);
+    if (draw) return { name: `Draw a ${draw[1]}`, steps: [{ do: "draw", shape: draw[1] }] };
+    const write = raw.match(/\b(?:write|spell)\s+(?:the word\s+)?["“]?([A-Za-z0-9 !?.-]{1,12})["”]?\s*$/i);
+    if (write) return { name: `Write ${write[1].toUpperCase()}`, steps: [{ do: "draw", text: write[1].trim() }] };
     const pour = t.match(/\b(?:pour|empty|tip)\b\s+(?:out\s+)?(.*?)(?:\s+(?:out|into|in|over)\b.*)?$/);
     if (pour) {
       const target = pour[1].replace(FILLER, " ").replace(/\s+/g, " ").trim();

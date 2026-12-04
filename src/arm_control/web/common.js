@@ -33,6 +33,7 @@
     resetBlocks: () => post("/api/reset_blocks"),
     scene: () => getJSON("/api/scene"),
     sceneKinds: () => getJSON("/api/scene/kinds"),
+    get: (path) => getJSON(path),
     chat: (after) => getJSON(`/api/chat?after=${after}`),
     chatSend: (text) => post("/api/chat", { text }),
     chatStop: () => post("/api/chat/stop"),
@@ -562,13 +563,23 @@
         this.drawObject(o, spec, 1);
       }
       const ZONE = { red: [0.9, 0.25, 0.2], green: [0.25, 0.75, 0.35], blue: [0.25, 0.45, 0.95], other: [0.6, 0.6, 0.65] };
+      // ink: what the marker drew on the pad (thin dark strips just above the paper)
+      for (const st of s.ink || []) {
+        for (let i = 1; i < st.length; i++) {
+          const [x0, y0] = st[i - 1], [x1, y1] = st[i], len = Math.hypot(x1 - x0, y1 - y0);
+          if (len < 1e-4) continue;
+          const T = M.mul(M.translate([(x0 + x1) / 2, (y0 + y1) / 2, (s.inkZ || 0.003) + 0.0004]),
+            M.mul(M.axisAngle([0, 0, 1], Math.atan2(y1 - y0, x1 - x0)), M.scale([len + 0.0022, 0.0022, 0.0006])));
+          this.drawBuf(this.box, M.mul(s.baseT, T), [0.1, 0.13, 0.32], 1);
+        }
+      }
       const flow = s.pour && s.pour.flowing ? s.pour : null;
       if (seeThrough.length || (s.zones && s.zones.length) || s.dropMarker || flow) {
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.depthMask(false);
         for (const z of s.zones || []) // sorting areas: flat coloured squares on the table
-          this.drawBuf(this.box, M.mul(s.baseT, M.mul(M.translate([z.x, z.y, 0.001]), M.scale([0.07, 0.07, 0.002]))), ZONE[z.color] || ZONE.other, 0.35);
+          this.drawBuf(this.box, M.mul(s.baseT, M.mul(M.translate([z.x, z.y, 0.0025]), M.scale([0.07, 0.07, 0.002]))), ZONE[z.color] || ZONE.other, 0.35);
         for (const o of seeThrough) this.drawObject(o, this.scene[o.name], this.scene[o.name].alpha + 0.15);
         if (s.dropMarker)
           this.drawBuf(this.cyl, M.mul(s.baseT, M.mul(M.translate([s.dropMarker.x, s.dropMarker.y, 0.002]), M.scale([0.035, 0.035, 0.004]))), t.ghost, 0.7);

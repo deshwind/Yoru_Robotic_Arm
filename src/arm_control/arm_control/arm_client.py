@@ -184,7 +184,7 @@ class ArmClient:
 
     def move_pose(self, x, y, z, roll=0.0, pitch=0.0, yaw=0.0,
                   seconds: Optional[float] = None, straight: bool = False, wait: bool = True,
-                  touching=()) -> IKResult:
+                  touching=(), allow=()) -> IKResult:
         """
         Move tool0 to a pose (orientation: 0, 0, 0 = gripper pointing down).
         straight=True moves the gripper along a straight line (good for going
@@ -229,7 +229,7 @@ class ArmClient:
             if self.world_update:
                 self.world_update()
             hit = self.planner.straight_line_blocked([pt.positions for pt in traj.points],
-                                                     [tuple(p0[:2]), (x, y), *touching])
+                                                     [tuple(p0[:2]), (x, y), *touching], allow)
             if hit:
                 self.last_error = f"the straight path would hit the {hit}"
                 self.node.get_logger().warn(self.last_error)
@@ -238,6 +238,51 @@ class ArmClient:
         if wait:
             self._wait_for(q, seconds)
         return res
+
+    def move_path(self, points, yaw: float = 0.0, speed: float = 0.04, allow=(), wait: bool = True) -> IKResult:
+        """
+        Follow a path of (x, y, z) points with the gripper pointing down, at
+        `speed` m/s, as ONE smooth trajectory (IK every 5 mm along it). For
+        drawing. allow: things the hand may touch on the way (e.g. "table").
+        """
+        self._check()
+        if self.q is None or not points:
+            return IKResult(False, None, "no joint states yet")
+        dense = []
+        prev = np.array(forward_kinematics(self.q)[:3, 3])
+        for p in points:
+            p = np.array(p, float)
+            n = max(1, int(np.linalg.norm(p - prev) / 0.005))
+            dense += [prev + (p - prev) * k / n for k in range(1, n + 1)]
+            prev = p
+        traj = JointTrajectory()
+        traj.joint_names = list(JOINT_NAMES)
+        q, t, last = self.q, 0.0, np.array(forward_kinematics(self.q)[:3, 3])
+        qs = []
+        for p in dense:
+            res = solve_pose(*p, 0.0, 0.0, yaw, seed=q)
+            if not res.success:
+                return IKResult(False, None, f"can't follow the path there: {res.message}")
+            q = res.joints
+            qs.append(q)
+            t += max(np.linalg.norm(p - last) / speed, 0.02)
+            last = p
+            pt = JointTrajectoryPoint()
+            pt.positions = [float(v) for v in q]
+            pt.time_from_start = to_duration(t)
+            traj.points.append(pt)
+        if self.planner is not None:
+            if self.world_update:
+                self.world_update()
+            for qq in qs:
+                hit = self.planner.in_collision(qq, parts_vs_objects=("arm", "forearm", "gripper"), allow=set(allow))
+                if hit and hit != "joint limits":
+                    self.last_error = f"the path would hit the {hit}"
+                    return IKResult(False, None, self.last_error)
+        self._arm_pub.publish(traj)
+        if wait:
+            self._wait_for(q, t)
+        return IKResult(True, q, "ok")
 
     def tool_pose(self) -> Tuple[float, ...]:
         T = forward_kinematics(self.q)
