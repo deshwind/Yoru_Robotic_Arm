@@ -139,6 +139,21 @@ appears the first time (reopen it with the **?** button).
 - Notifications, History, spoken feedback, light/dark theme; **Settings** (gear) switches voice,
   controller, spoken feedback and the optional **AI assistant** tab on or off
 
+### What it can do
+
+| Ability | How to ask |
+|---|---|
+| Find everything on the table | **Look** |
+| Pick up by touch, put in the tray, put back, hand it to you | the buttons on each object's card |
+| Tidy up, sort by colour, build a tower, stack one thing on another | Objects tab buttons, "Put it on top of…" |
+| **Pour** a glass or can out over the tray (tipped round the line between the finger pads) | **Pour** on the card, or say "pour the glass" |
+| **Push** things too wide to grip (e.g. the lunch box) | drag it in the 3D view, or "push the lunch box 5 cm left" |
+| **Pick from a pile**: touching objects are told apart (by colour and height), the top one comes off first, and the hand turns so its fingers fit between neighbours | Objects → **Make a pile**, then Tidy up or pick any block |
+| **Draw** shapes or write words with a marker on a pad (ink shown in the 3D view) | Objects → **Set up for drawing**, then **Draw…** on the marker's card, or "draw a star" / "write hello" |
+| Undo the last move | **Undo** |
+
+Everything above can also be a step in a routine (Routines tab).
+
 ### Stats
 
 The chart button in the top bar opens **Stats**: objects picked up, success
