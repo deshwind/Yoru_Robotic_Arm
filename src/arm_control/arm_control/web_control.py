@@ -93,6 +93,7 @@ from arm_control.arm_client import TABLE_HEIGHT
 from arm_control.arm_client import Cancelled
 from arm_control.skills import RobotSkills
 from arm_control import scene_objects
+from arm_control.planning import obstacles_from_scene
 
 try:  # the chat needs the `anthropic` package (pip install anthropic)
     from arm_control.agent import MODEL, ArmAgent
@@ -262,6 +263,8 @@ class WebControlNode(Node):
         self.skills = RobotSkills(self)
         self.skills.notify = self._on_skill_event
         self.skills.name_of = self.object_label
+        if self._get_state is not None:
+            self.skills.obstacles_fn = self._sim_obstacles
         self.agent = ArmAgent(self.skills, self._chat_emit) if ArmAgent else None
 
     # ---- ROS side ---------------------------------------------------------
@@ -316,6 +319,30 @@ class WebControlNode(Node):
         self._pub.publish(single_point_trajectory(q, travel_time(current, q, max_speed)))
         return q
 
+    def _sim_obstacles(self):
+        """Exact object positions from the simulator, for collision checking (not what's in the hand)."""
+        with self._lock:
+            blocks, scene = dict(self._blocks), list(self.scene)
+        held = self.skills.arm.grip_state.get("grasped") or ""
+        objs = [{"name": n, **b} for n, b in blocks.items() if n != held]
+        return obstacles_from_scene(objs, {o["name"]: o for o in scene})
+
+    def _collision(self, q, whole_path=False):
+        """
+        What moving to q would hit (None = fine). Teleop steps check the target
+        with the hand allowed to touch things (you reach for them); big moves
+        (home, joint sliders) need a clear path all the way.
+        """
+        planner = self.skills.arm.planner
+        if planner is None:
+            return None
+        self.skills._update_world()
+        with self._lock:
+            now = self._q
+        if whole_path and now is not None:
+            return None if planner.plan(now, q, time_budget=0.5) else planner.last_hit
+        return planner.body_in_collision(q)
+
     def _remember(self, result):
         with self._lock:
             self._last = result
@@ -343,7 +370,7 @@ class WebControlNode(Node):
             "objects": [{"name": n, "broken": n in broken, **b} for n, b in sorted(blocks.items())],
             "scene_version": self._scene_version,
             "demo": {"running": self._demo_running(), "log": list(self._demo_log)},
-            "detections": [{**d.summary(), "label": self.object_label(d.x, d.y)}
+            "detections": [{**d.summary(), "label": self.object_label(d.x, d.y, top=d.height)}
                            for d in self.skills.detections.values()],
             "tray_free": self.skills.tray_free(),
             "zones": [{"color": c, "x": x, "y": y, "used": (x, y) in self._zone_used} for c, x, y in self.sort_slots()],
@@ -406,7 +433,10 @@ class WebControlNode(Node):
             "message": res.message,
             "target": [math.degrees(v) for v in res.joints] if res.joints else None,
         }
-        if res.success:
+        hit = self._collision(res.joints) if res.success else None
+        if hit:
+            result = {"ok": False, "message": f"that would hit the {hit}", "target": result["target"], "collision": hit}
+        elif res.success:
             self._move(res.joints, float(body.get("speed", 1.0)))
             if self._recording is not None:  # record where the arm ends up, once it settles
                 self._rec_pose = {"do": "move", "x": round(x, 3), "y": round(y, 3), "z": round(z, 3),
@@ -423,6 +453,9 @@ class WebControlNode(Node):
             assert len(q) == len(JOINT_NAMES)
         except (KeyError, TypeError, ValueError, AssertionError):
             return 400, {"ok": False, "message": f"need positions: list of {len(JOINT_NAMES)} angles (deg)"}
+        hit = self._collision(clamp_to_limits(q), whole_path=True)
+        if hit:
+            return self._remember({"ok": False, "message": f"that would hit the {hit}", "target": None, "collision": hit})
         q = self._move(q, float(body.get("speed", 1.0)))
         return self._remember({"ok": True, "message": "ok", "target": [math.degrees(v) for v in q]})
 
@@ -430,7 +463,21 @@ class WebControlNode(Node):
         blocked = self._blocked()
         if blocked:
             return blocked
-        q = self._move(home_joints(), float(body.get("speed", 1.0)))
+        q = home_joints()
+        with self._lock:
+            now = self._q
+        planner = self.skills.arm.planner
+        if planner is not None and now is not None:
+            self.skills._update_world()
+            path = planner.plan(now, q, time_budget=1.0)
+            if path is None:
+                return self._remember({"ok": False, "message": f"no safe way home: it would hit the {planner.last_hit}",
+                                       "target": None})
+            if len(path) > 2:  # a way round something
+                self.skills.arm._send_path(path)
+                return self._remember({"ok": True, "message": "going home (round an obstacle)",
+                                       "target": [math.degrees(v) for v in q]})
+        q = self._move(q, float(body.get("speed", 1.0)))
         return self._remember({"ok": True, "message": "going home", "target": [math.degrees(v) for v in q]})
 
     def api_gripper(self, body):
@@ -714,7 +761,7 @@ class WebControlNode(Node):
                   "stack", "tower", "handover", "undo"}
     # Sorting zones at the front of the table: colour -> y, two slots each (x)
     SORT_ZONES = {"red": -0.25, "green": -0.12, "blue": 0.01, "other": 0.14}
-    SORT_SLOTS_X = (0.20, 0.13)
+    SORT_SLOTS_X = (0.21, 0.13)  # 8 cm apart: room for the hand beside a can
 
     def api_task(self, body):
         blocked = self._blocked()
@@ -743,7 +790,7 @@ class WebControlNode(Node):
         self._task["now"] = text
         self._task["log"].append(text)
 
-    def _find(self, target: str):
+    def _find(self, target: str, skip=()):
         """Detection matching a name like 'egg', 'red block' or 'any' (looks first)."""
         seen = self.skills.look()
         if not seen.get("ok"):
@@ -751,8 +798,8 @@ class WebControlNode(Node):
         target = (target or "any").lower().strip()
         candidates = []
         for d in self.skills.detections.values():
-            label = (self.object_label(d.x, d.y) or f"{d.color} object").lower()
-            if label in self._broken_labels():
+            label = (self.object_label(d.x, d.y, top=d.height) or f"{d.color} object").lower()
+            if label in self._broken_labels() or label in skip:
                 continue
             if target in ("any", "anything", "something") or target in label or all(w in label for w in target.split()):
                 candidates.append((d, label))
@@ -867,20 +914,26 @@ class WebControlNode(Node):
 
     def _tidy(self):
         """Put everything that isn't broken into the tray, gripping each by touch, until it's full."""
-        moved = 0
+        moved, skipped = 0, set()
         while not (self._task_cancel or self.estop):
             if self.skills.tray_free() == 0:
                 self._task_note("The tray is full")
                 break
             try:
-                d, label = self._find("any")
+                d, label = self._find("any", skip=skipped)
             except RuntimeError:
                 break  # nothing left
             self._do_pick(d, label, "touch")
             self._task_note(f"Putting the {label} in the tray")
             r = self.skills.place_in_tray()
             if not r.get("ok"):
-                raise RuntimeError(r.get("error"))
+                # e.g. too tall to reach into the free spot: leave it where it was, carry on
+                self._task_note(f"Can't put the {label} in the tray ({r.get('error')}); putting it back")
+                back = self.skills.put_back()
+                if not back.get("ok"):
+                    raise RuntimeError(r.get("error"))
+                skipped.add(label)
+                continue
             moved += 1
         if self._task_cancel or self.estop:
             raise Cancelled()
@@ -903,7 +956,7 @@ class WebControlNode(Node):
                 raise RuntimeError(seen.get("error", "can't see the table"))
             todo = []
             for d in self.skills.detections.values():
-                label = (self.object_label(d.x, d.y) or f"{d.color} object").lower()
+                label = (self.object_label(d.x, d.y, top=d.height) or f"{d.color} object").lower()
                 in_zone = any(math.hypot(d.x - x, d.y - y) < 0.045 for _, x, y in self.sort_slots())
                 if in_zone or label in self._broken_labels() or label in skipped:
                     continue
@@ -918,13 +971,19 @@ class WebControlNode(Node):
                 skipped.add(label)
                 continue
             self._do_pick(d, label, "touch")
-            x, y = free[0]
             self._task_note(f"Putting the {label} in the {group} area")
-            r = self.skills.place_on_table(x, y)
-            if not r.get("ok"):
-                raise RuntimeError(r.get("error"))
-            self._zone_used[(x, y)] = label  # same (x, y) objects as sort_slots(), so lookups match
-            moved += 1
+            for x, y in free:  # a place can be too tight next to a big neighbour: try the next one
+                r = self.skills.place_on_table(x, y)
+                if r.get("ok"):
+                    self._zone_used[(x, y)] = label  # same (x, y) objects as sort_slots(), so lookups match
+                    moved += 1
+                    break
+            else:
+                self._task_note(f"No safe place for the {label} in the {group} area; putting it back")
+                back = self.skills.put_back()
+                if not back.get("ok"):
+                    raise RuntimeError(f"couldn't place the {label}: {r.get('error')}")
+                skipped.add(label)
         if self._task_cancel or self.estop:
             raise Cancelled()
         self._task_note(f"Sorted {moved} thing(s) by colour")
@@ -933,7 +992,7 @@ class WebControlNode(Node):
         """A detection to stack onto (no new look: the arm may be holding something)."""
         target = (target or "any").lower()
         for d in self.skills.detections.values():
-            label = (self.object_label(d.x, d.y) or f"{d.color} object").lower()
+            label = (self.object_label(d.x, d.y, top=d.height) or f"{d.color} object").lower()
             if label == exclude_label or label in self._broken_labels():
                 continue
             if target in ("any", "anything") or target in label or all(w in label for w in target.split()):
@@ -957,7 +1016,7 @@ class WebControlNode(Node):
         seen = self.skills.look()
         if not seen.get("ok"):
             raise RuntimeError(seen.get("error", "can't see the table"))
-        blocks = [(d, (self.object_label(d.x, d.y) or "").lower()) for d in self.skills.detections.values()]
+        blocks = [(d, (self.object_label(d.x, d.y, top=d.height) or "").lower()) for d in self.skills.detections.values()]
         blocks = [(d, l) for d, l in blocks if "block" in l and l not in self._broken_labels()]
         if len(blocks) < 2:
             raise RuntimeError("I need at least two blocks to build a tower")
@@ -1069,13 +1128,20 @@ class WebControlNode(Node):
         return _jpeg(crop, quality=85)
 
     # ---- activity log (notifications + history) --------------------------------
-    def object_label(self, x, y, radius=0.05):
-        """Friendly name of the scene object nearest (x, y), e.g. 'egg', or None."""
+    def object_label(self, x, y, radius=0.05, top=None):
+        """
+        Friendly name of the scene object at (x, y), e.g. 'egg', or None.
+        top: the height the camera measured there; with things stacked, that
+        picks the one on top (the one it can see) rather than any of the pile.
+        """
         with self._lock:
             poses = dict(self._blocks)
+            sizes = {o["name"]: o.get("height", 0.04) for o in self.scene}
         best, dist = None, radius
         for name, p in poses.items():
             d = math.hypot(p["x"] - x, p["y"] - y)
+            if top is not None and d < radius:  # stacked: compare tops too
+                d += abs(p["z"] + sizes.get(name, 0.04) / 2 - top)
             if d < dist:
                 best, dist = name, d
         if best is None:
@@ -1092,7 +1158,7 @@ class WebControlNode(Node):
 
     def _on_skill_event(self, kind, data):
         """Turn a skill report into a friendly sentence for notifications."""
-        label = self.object_label(data["x"], data["y"]) if "x" in data else None
+        label = data.get("label") or (self.object_label(data["x"], data["y"]) if "x" in data else None)
         thing = f"the {label}" if label else "the object"
         if kind == "picked":
             width = f", {data['width_mm']:.0f} mm wide" if data.get("width_mm") else ""

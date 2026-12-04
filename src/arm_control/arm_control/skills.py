@@ -23,7 +23,7 @@ import re
 import os
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 import numpy as np
 from rclpy.node import Node
@@ -33,6 +33,7 @@ from std_msgs.msg import Empty, String
 
 from arm_control.arm_client import ArmClient, Cancelled
 from arm_control.kinematics import SCAN_POSE, camera_pose, home_joints, solve_pose
+from arm_control.planning import Obstacle, Planner
 from arm_control.perception import Detection, annotate, detect_objects, grasp_plan, image_to_base64, pixel_to_table
 
 TRAY = (0.08, 0.36)  # tray centre (base_link); 24 cm square
@@ -52,6 +53,18 @@ def memory_key(label: str) -> str:
     return re.sub(r" \d+$", "", label or "")
 
 
+def grip_yaws(d: Detection, yaw: float) -> List[float]:
+    """
+    Hand turns that grip `d` the same way: turned half round always works
+    (same two faces); a quarter turn too if it's square or round.
+    """
+    wrap = lambda a: (a + math.pi) % (2 * math.pi) - math.pi  # noqa: E731
+    turns = [math.pi]
+    if d.round or abs(d.length - d.width) < 0.008:
+        turns = [math.pi / 2, -math.pi / 2, math.pi]
+    return [yaw] + [wrap(yaw + t) for t in turns]
+
+
 class RobotSkills:
     def __init__(self, node: Node, arm: Optional[ArmClient] = None):
         self.node = node
@@ -69,7 +82,13 @@ class RobotSkills:
         # notify(kind, data): tells the UI what happened (picked, placed, pick_failed, broken, looked)
         self.notify = lambda kind, data: None
         # name_of(x, y) -> "egg" etc. (web_control knows names in the simulator; None otherwise)
-        self.name_of = lambda x, y: None
+        self.name_of = lambda x, y, top=None: None
+        # Collision checking: the arm plans round the objects on the table.
+        # obstacles_fn (set by web_control in the simulator) gives exact object
+        # positions; without it the last camera look is used.
+        self.obstacles_fn: Optional[Callable[[], list]] = None
+        self.arm.planner = Planner()
+        self.arm.world_update = self._update_world
         self.memory = self._load_memory()  # label -> what worked last time
         self.moves: List[dict] = []  # every completed move, newest last (for undo)
         self.grip_memory: Dict[str, dict] = {}  # label -> how it was gripped last time
@@ -105,6 +124,19 @@ class RobotSkills:
             self.notify("broken", {"name": msg.data})
 
     # ------------------------------------------------------------- moving safely
+    def _update_world(self):
+        """Tell the planner what's on the table, what's held, and how open the fingers are."""
+        if self.obstacles_fn is not None:
+            obstacles = self.obstacles_fn()
+        else:
+            held_id = self.held["id"] if self.held else None
+            obstacles = [Obstacle(f"{d.color} object #{d.id}", (d.x, d.y), max(d.length, d.width) / 2,
+                                  max(d.length, d.width) / 2, d.height)
+                         for d in self.detections.values() if d.id != held_id]
+        held = (self.held["grasp_z"], self.held.get("width", 0.04) / 2) if self.held else None
+        opening = self.arm.grip_state.get("width_mm")
+        self.arm.planner.set_world(obstacles, held, finger_y=(opening / 2000.0) if opening else 0.04)
+
     def set_speed(self, careful: bool):
         """'Slow & careful' halves joint and straight-line speeds."""
         self.careful = careful
@@ -121,6 +153,16 @@ class RobotSkills:
         hanging = self.held["grasp_z"] if self.held else 0.0
         return min(max(0.16, tallest + hanging + 0.05), 0.30)
 
+    @staticmethod
+    def _reach_height(x, y, z_wanted, z_min, yaw=0.0) -> float:
+        """The highest z <= z_wanted (down to z_min) where the arm can reach (x, y) pointing down."""
+        z = z_wanted
+        while z > z_min:
+            if solve_pose(x, y, z, 0.0, 0.0, yaw).success:
+                return z
+            z -= 0.01
+        return max(z_min, z)
+
     def _travel(self, x, y, z_end, yaw=0.0) -> "object":
         """
         Go somewhere without sweeping through things: straight up to a safe
@@ -129,6 +171,9 @@ class RobotSkills:
         """
         safe = self.safe_height()
         cx, cy, cz = self.arm.tool_pose()[:3] if self.arm.q else (x, y, safe)
+        # Far out, the arm can't reach as high while pointing down: travel as
+        # high as both ends allow (the collision checks still guard the move).
+        safe = min(self._reach_height(cx, cy, safe, cz, yaw), self._reach_height(x, y, safe, z_end, yaw))
         if cz < safe - 0.01:
             r = self.arm.move_pose(cx, cy, safe, yaw=self.arm.tool_pose()[5], straight=True)
             if not r.success:
@@ -302,7 +347,7 @@ class RobotSkills:
     def pick(self, object_id: int, force_n: Optional[float] = None) -> dict:
         """Pick up a detected object, squeezing with force_n newtons per finger (None = grip by touch)."""
         d = self.detections.get(int(object_id))
-        label = self.name_of(d.x, d.y) if d else None
+        label = self.name_of(d.x, d.y, top=d.height) if d else None
         self._picking_label = label
         res = self._pick(object_id, force_n)
         d = self.detections.get(int(object_id), d)  # a closer look may have measured it again
@@ -315,7 +360,7 @@ class RobotSkills:
         if res.get("ok"):
             self.last_pick_xy = (d.x, d.y)
             self.last_pick_info = res
-            self.notify("picked", {**where, "force_n": res["grip_force_n"], "width_mm": res.get("object_width_mm"),
+            self.notify("picked", {**where, "label": label, "force_n": res["grip_force_n"], "width_mm": res.get("object_width_mm"),
                                    "flex_force_n": res.get("flex_force_n")})
         else:
             self.notify("pick_failed", {**where, "reason": res.get("error", "")})
@@ -342,7 +387,15 @@ class RobotSkills:
             self.arm.gripper_open(80)
             res = self._travel(x, y, travel, yaw)  # safely to above the object
             if res.success:
-                res = self.arm.move_pose(x, y, z, yaw=yaw, straight=True)  # straight down onto it
+                # straight down onto it; if the hand would hit a neighbour (the camera
+                # sits on one side), turn the hand round and try again
+                for i, yw in enumerate(grip_yaws(d, yaw)):
+                    if i:
+                        self.arm.move_pose(x, y, travel, yaw=yw, straight=True)
+                    res = self.arm.move_pose(x, y, z, yaw=yw, straight=True)
+                    if res.success:
+                        yaw = yw
+                        break
             if not res.success:
                 self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
                 return {"ok": False, "error": f"can't reach object #{d.id}: {res.message}"}
@@ -445,12 +498,16 @@ class RobotSkills:
                 return {"ok": False, "error": "not holding anything"}
             if None not in self.tray_used:
                 return {"ok": False, "error": "the tray is full (4 things); put this one on the table instead"}
-            spot = self.tray_used.index(None)
-            off = TRAY_SPOTS[spot]
-            res = self._release_at(TRAY[0] + off[0], TRAY[1] + off[1], TRAY_FLOOR, kind="tray")
-            if res.get("ok"):
-                self.tray_used[spot] = res["placed"]
-            return res
+            res = {}
+            for spot, used in enumerate(self.tray_used):  # the far corners can be out of reach for tall things
+                if used is not None:
+                    continue
+                off = TRAY_SPOTS[spot]
+                res = self._release_at(TRAY[0] + off[0], TRAY[1] + off[1], TRAY_FLOOR, kind="tray")
+                if res.get("ok"):
+                    self.tray_used[spot] = res["placed"]
+                    return res
+            return {"ok": False, "error": f"no free place in the tray I can reach with it ({res.get('error')})"}
 
     def tray_free(self) -> int:
         return self.tray_used.count(None)
@@ -607,7 +664,8 @@ class RobotSkills:
     def home(self) -> dict:
         with self.lock:
             self.arm.reset_cancel()
-            self.arm.move_joints(home_joints())
+            if not self.arm.move_joints(home_joints()):
+                return {"ok": False, "error": f"can't go home: {self.arm.last_error}"}
             return {"ok": True}
 
 

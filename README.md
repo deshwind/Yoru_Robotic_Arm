@@ -195,10 +195,32 @@ which stops friction from carrying a held object, so the `gripper_sim` plugin
 locks an object to the gripper while **both** fingers are squeezing it and
 releases it when they open. A missed or one-finger grasp still fails.
 
+## Not bumping into things (collision checking)
+
+`arm_control/planning.py` models the arm as a chain of capsules (upper arm,
+forearm, wrist, gripper body, camera, fingers and whatever it holds) and the
+world as the table, the tray, the robot's base and the objects on the table.
+
+- **Joint moves** (Home, Look, fallbacks) go straight if that's clear,
+  otherwise along a path round the obstacle found with RRT-Connect, or are
+  refused ("no safe way there: it would hit the can").
+- **Straight-line moves** (down onto an object, up from it, across at
+  travel height) are checked step by step; the object being picked or put
+  down on is allowed, everything else must stay clear.
+- **Picking** turns the hand round (90 or 180 degrees) if the camera, which
+  sits on one side, would scrape a neighbour.
+- **Teleop** (sliders, game controller, drag) refuses targets where the arm
+  or hand would hit something; the fingers may still go round an object.
+
+In the simulator the object positions come from Gazebo; on real hardware
+from the camera's last look.
+
 ## Changing the objects
 
-Edit the list in `src/arm_bringup/scripts/make_world.py` (shape, mass, colour,
-`break_force`), then run `python3 scripts/make_world.py` and rebuild.
+The objects are in `src/arm_control/arm_control/scene_objects.py` (`KINDS`:
+shape, mass, colour, `break_force`; `DEFAULT_SCENE`: the starting table).
+Run `python3 src/arm_bringup/scripts/make_world.py` and rebuild. While it
+runs, the **Objects** button in the 3D view adds, removes and shuffles them.
 
 ## Changing the look
 

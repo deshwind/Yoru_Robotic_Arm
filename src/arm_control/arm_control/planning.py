@@ -53,7 +53,6 @@ class Obstacle:
 # Capsules: (from, to, radius, part). "from"/"to" are (frame index, offset in that frame);
 # frames come from kinematics.joint_frames(): 0..5 = link1..link6, 6 = tool0.
 _G = 6  # tool0
-_MOUNT = (5, (0.0, 0.0, FLANGE))
 CAPSULES = [
     ((1, (0, -0.06, 0)), (1, (0, 0.06, 0)), 0.064, "arm"),          # shoulder drum
     ((1, (0, 0, 0.06)), (2, (0, 0, -0.05)), 0.045, "arm"),          # upper arm
@@ -61,11 +60,14 @@ CAPSULES = [
     ((2, (0, 0, 0.05)), (3, (0, 0, -0.04)), 0.039, "forearm"),      # forearm
     ((3, (0, -0.045, 0)), (3, (0, 0.045, 0)), 0.048, "forearm"),    # wrist 1 drum
     ((4, (-0.045, 0, 0)), (4, (0.045, 0, 0)), 0.047, "forearm"),    # wrist 2 drum
-    (_MOUNT, (5, (0, 0, FLANGE + 0.045)), 0.045, "gripper"),        # gripper body
-    ((5, (0.055, 0, FLANGE + 0.01)), (5, (0.055, 0, FLANGE + 0.035)), 0.022, "gripper"),  # camera
-    ((5, (0, -0.045, FLANGE + 0.06)), (_G, (0, -0.045, 0.0)), 0.011, "fingers"),  # fingers (open)
-    ((5, (0, 0.045, FLANGE + 0.06)), (_G, (0, 0.045, 0.0)), 0.011, "fingers"),
+    # gripper body: a 64 x 116 x 52 mm box below the mount (see arm.urdf.xacro)
+    ((5, (0, -0.028, FLANGE + 0.024)), (5, (0, 0.028, FLANGE + 0.024)), 0.028, "gripper"),
+    # wrist camera: 18 x 52 x 22 mm, 55 mm out front
+    ((5, (0.055, -0.02, FLANGE + 0.022)), (5, (0.055, 0.02, FLANGE + 0.022)), 0.012, "gripper"),
 ]
+# Finger pads: from the carriage (52 mm below the mount) to 100 mm below it
+# (the tips are 25 mm below tool0); their sideways position follows the opening.
+FINGER_TOP, FINGER_TIP, FINGER_R = FLANGE + 0.058, FLANGE + 0.100, 0.008
 STEP = 0.02  # sample spacing along each capsule (m)
 
 
@@ -91,25 +93,27 @@ _SAMPLES = _build_samples()
 
 
 class Planner:
-    def __init__(self, margin: float = 0.012, table_margin: float = 0.005):
+    def __init__(self, margin: float = 0.012, table_margin: float = 0.002):
         self.margin = margin  # keep this much clear of objects (m)
         self.table_margin = table_margin
         self.obstacles: List[Obstacle] = []
         self.held: Optional[Tuple[float, float]] = None  # (hanging length, radius) of the held object
+        self.finger_y = 0.04  # each finger's distance from the middle (0.04 = fully open)
         self.ignore: Tuple[str, ...] = ()
         self._boxes = np.zeros((0, 2, 3))
         self._names: List[str] = []
 
     # ------------------------------------------------------------ world
-    def set_world(self, obstacles: Sequence[Obstacle], held: Optional[Tuple[float, float]] = None):
-        """Objects on the table (not the one being held), and what's in the gripper."""
+    def set_world(self, obstacles: Sequence[Obstacle], held: Optional[Tuple[float, float]] = None,
+                  finger_y: float = 0.04):
+        """Objects on the table (not the one being held), what's in the gripper, how open it is."""
         self.obstacles = list(obstacles)
         self.held = held
+        self.finger_y = finger_y
         self._rebuild()
 
     def _rebuild(self):
-        boxes, names = [TRAY_MIN, TRAY_MAX], ["tray"]
-        boxes = [(TRAY_MIN, TRAY_MAX)]
+        boxes, names = [(TRAY_MIN, TRAY_MAX)], ["tray"]
         for o in self.obstacles:
             if o.name in self.ignore:
                 continue
@@ -128,29 +132,45 @@ class Planner:
             pa = F[fa][:3, :3] @ oa + F[fa][:3, 3]
             pb = F[fb][:3, :3] @ ob + F[fb][:3, 3]
             P[i] = pa + a * (pb - pa)
+        R6 = F[5][:3, :3]
+        fingers = []
+        for side in (-1, 1):
+            y = side * (self.finger_y + 0.0065)
+            for z in np.linspace(FINGER_TOP, FINGER_TIP, 4):
+                fingers.append(R6 @ (0.0, y, z) + F[5][:3, 3])
+        P = np.vstack([P, fingers])
+        radii = np.concatenate([radii, np.full(len(fingers), FINGER_R)])
+        parts = list(parts) + ["fingers"] * len(fingers)
         if self.held:
             hang, r = self.held
             tool = F[_G]
             down = tool[:3, 2]  # tool Z points out of the fingers
-            n = max(1, int(hang / STEP))
-            extra = np.array([tool[:3, 3] + down * hang * k / n for k in range(n + 1)])
+            n = max(2, int(hang / (STEP / 2)))
+            depths = [hang * k / n for k in range(n + 1)]
+            extra = np.array([tool[:3, 3] + down * d for d in depths])
             P = np.vstack([P, extra])
-            radii = np.concatenate([radii, np.full(n + 1, r)])
+            # full width higher up; near the bottom the spheres shrink so none
+            # pokes out below the object's real bottom
+            radii = np.concatenate([radii, [max(0.003, min(r, hang - d)) for d in depths]])
             parts = list(parts) + ["held"] * (n + 1)
         return P, radii, parts
 
-    def in_collision(self, q: Sequence[float], parts_vs_objects=("arm", "forearm", "gripper", "fingers", "held")) -> Optional[str]:
-        """What configuration q would hit ('table', 'tray', an object's name, 'base', 'joint limits'), or None."""
+    def in_collision(self, q: Sequence[float], parts_vs_objects=("arm", "forearm", "gripper", "fingers", "held"),
+                     allow=(), margin: Optional[float] = None) -> Optional[str]:
+        """
+        What configuration q would hit ('table', 'tray', an object's name,
+        'base', 'joint limits'), or None. Things named in `allow` don't count.
+        """
         for v, (lo, hi) in zip(q, LIMITS):
             if v < lo or v > hi:
                 return "joint limits"
         P, R, parts = self.points(q)
-        if np.any(P[:, 2] - R < self.table_margin):
+        if "table" not in allow and np.any(P[:, 2] - R < self.table_margin):
             return "table"
         parts = np.array(parts)
         # the arm's own base: only things far along the chain can reach it
         far = np.isin(parts, ("gripper", "fingers", "held"))
-        if far.any():
+        if far.any() and "base" not in allow:
             d = _box_distance(P[far], np.array([BASE_MIN, BASE_MAX]))
             if np.any(d < R[far]):
                 return "base"
@@ -158,20 +178,44 @@ class Planner:
         if len(self._boxes) and sel.any():
             Ps, Rs = P[sel], R[sel]
             for b, name in zip(self._boxes, self._names):
-                if np.any(_box_distance(Ps, b) < Rs + self.margin):
+                if name in allow:
+                    continue
+                if np.any(_box_distance(Ps, b) < Rs + (self.margin if margin is None else margin)):
                     return name
         return None
 
     def body_in_collision(self, q: Sequence[float]) -> Optional[str]:
-        """Like in_collision, but the gripper may touch objects (for teleop, where you reach for things)."""
-        return self.in_collision(q, parts_vs_objects=("arm", "forearm"))
+        """
+        For teleop, where you steer the gripper right up to things to pick
+        them up: the fingers may go round objects, and the rest of the hand
+        may come within 3 mm of them (instead of the usual 12 mm).
+        """
+        return self.in_collision(q, parts_vs_objects=("arm", "forearm", "gripper"), margin=0.003)
 
-    def segment_free(self, qa, qb, resolution: float = 0.04) -> Optional[str]:
+    def names_near(self, points, radius: float = 0.045):
+        """Objects standing within `radius` (m, sideways) of any of the (x, y) points."""
+        return {o.name for o in self.obstacles
+                if any(math.hypot(o.xy[0] - x, o.xy[1] - y) < radius for x, y in points)}
+
+    def straight_line_blocked(self, path, ends) -> Optional[str]:
+        """
+        For straight-line moves (down onto / up from things): the arm and the
+        gripper body must stay clear of everything except the object at
+        either end of the line (the one being picked or put down on).
+        """
+        allow = self.names_near(ends)
+        for q in path:
+            hit = self.in_collision(q, parts_vs_objects=("arm", "forearm", "gripper"), allow=allow)
+            if hit and hit != "joint limits":
+                return hit
+        return None
+
+    def segment_free(self, qa, qb, resolution: float = 0.04, allow=()) -> Optional[str]:
         """None if the straight joint-space move qa -> qb is clear, else what it hits first."""
         qa, qb = np.asarray(qa, float), np.asarray(qb, float)
         n = max(1, int(np.max(np.abs(qb - qa)) / resolution))
         for k in range(1, n + 1):
-            hit = self.in_collision(qa + (qb - qa) * k / n)
+            hit = self.in_collision(qa + (qb - qa) * k / n, allow=allow)
             if hit:
                 return hit
         return None
@@ -184,10 +228,19 @@ class Planner:
         (e.g. just after a grasp): it's allowed to move away from it.
         """
         q_start, q_goal = np.asarray(q_start, float), np.asarray(q_goal, float)
-        self.last_hit = self.in_collision(q_goal)
+        # Already touching something (e.g. fingers still round a block just put
+        # down)? Then moving on from it is allowed: it doesn't count this time.
+        allow = set()
+        for _ in range(4):
+            hit = self.in_collision(q_start, allow=allow)
+            if not hit or hit == "joint limits":
+                break
+            allow.add(hit)
+        self.allowed = allow
+        self.last_hit = self.in_collision(q_goal, allow=allow)
         if self.last_hit:
             return None
-        if self.segment_free(q_start, q_goal) is None:
+        if self.segment_free(q_start, q_goal, allow=allow) is None:
             return [q_start.tolist(), q_goal.tolist()]
         rng = random.Random(seed)
         lo = np.array([l for l, _ in LIMITS])
@@ -209,7 +262,7 @@ class Planner:
             diff = q_target - q_near
             dist = np.linalg.norm(diff)
             q_new = q_target if dist <= step else q_near + diff / dist * step
-            if self.segment_free(q_near, q_new) is not None:
+            if self.segment_free(q_near, q_new, allow=allow) is not None:
                 return None
             tree.append(q_new)
             parents[t].append(i)
@@ -231,8 +284,9 @@ class Planner:
                         break
                     if np.linalg.norm(trees[b][got] - target) < 1e-9:
                         path = self._join(trees, parents, a, new, b, got)
-                        return self.shortcut(path, rng)
+                        return self.shortcut(path, rng, allow=allow)
             a = 1 - a
+        self.last_hit = "no way round found"
         return None
 
     @staticmethod
@@ -247,7 +301,7 @@ class Planner:
         path = pa[::-1] + pb[1:] if a == 0 else pb[::-1] + pa[1:]
         return [np.asarray(q, float) for q in path]
 
-    def shortcut(self, path, rng=None, tries: int = 60):
+    def shortcut(self, path, rng=None, tries: int = 60, allow=()):
         """Make a path shorter by skipping waypoints wherever the direct move is clear."""
         rng = rng or random.Random()
         path = list(path)
@@ -256,7 +310,7 @@ class Planner:
                 break
             i = rng.randrange(0, len(path) - 2)
             j = rng.randrange(i + 2, len(path))
-            if self.segment_free(path[i], path[j]) is None:
+            if self.segment_free(path[i], path[j], allow=allow) is None:
                 path = path[:i + 1] + path[j:]
         return [np.asarray(q).tolist() for q in path]
 

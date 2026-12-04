@@ -14,6 +14,15 @@ ArmClient: a small, blocking "move the robot" API for scripts.
     state = arm.grip(force_n=4.0)                  # close gently, hold 4 N
     print(state["force_n"], state["object_width_mm"])
 
+Collision checking (optional): give it a planning.Planner and a function that
+updates the planner's world (objects, what's held) before each move:
+
+    arm.planner = Planner()
+    arm.world_update = lambda: arm.planner.set_world(obstacles, held)
+
+Joint moves then go round things (or refuse if there's no safe way), and
+straight-line moves stop before the arm would hit something.
+
 Every call waits until the motion is finished (sleeps for the planned time,
 then checks /joint_states), which keeps scripts easy to read.
 Units: metres, radians, newtons, millimetres for the gripper opening.
@@ -25,7 +34,7 @@ another thread (like inside web_control); ArmClient then just waits.
 import json
 import math
 import time
-from typing import Optional, Sequence, Tuple
+from typing import Callable, Optional, Sequence, Tuple
 
 import numpy as np
 import rclpy
@@ -77,6 +86,10 @@ class ArmClient:
         node.create_subscription(JointState, "/joint_states", self._on_js, 10)
         node.create_subscription(String, GRIPPER_STATE_TOPIC, self._on_grip_state, 10)
         self._state_client = None
+        self.planner = None  # planning.Planner: collision checking + paths round things
+        self.world_update: Optional[Callable[[], None]] = None
+        self.last_error = ""
+        self.last_path_points = 0  # waypoints of the last planned joint move (2 = straight there)
 
     # ------------------------------------------------------------- plumbing
     def _on_js(self, msg: JointState):
@@ -126,12 +139,45 @@ class ArmClient:
         return False
 
     # ---------------------------------------------------------------- arm
-    def move_joints(self, q: Sequence[float], seconds: Optional[float] = None, wait: bool = True):
+    def move_joints(self, q: Sequence[float], seconds: Optional[float] = None, wait: bool = True) -> bool:
+        """
+        Move to joint angles q. With a planner: straight there if that's clear,
+        otherwise along a path round whatever is in the way. Returns False
+        (and sets last_error) if there's no safe way.
+        """
         self._check()
-        seconds = seconds or travel_time(self.q, q, self.max_speed, min_time=0.5)
-        self._arm_pub.publish(single_point_trajectory(q, seconds))
+        path = None
+        if self.planner is not None and self.q is not None:
+            if self.world_update:
+                self.world_update()
+            path = self.planner.plan(self.q, q)
+            if path is None:
+                self.last_error = f"no safe way there: it would hit the {self.planner.last_hit}"
+                self.node.get_logger().warn(self.last_error)
+                return False
+            self.last_path_points = len(path)
+        if path is None or len(path) <= 2:
+            seconds = seconds or travel_time(self.q, q, self.max_speed, min_time=0.5)
+            self._arm_pub.publish(single_point_trajectory(q, seconds))
+        else:
+            seconds = self._send_path(path)
         if wait:
             self._wait_for(q, seconds)
+        return True
+
+    def _send_path(self, path) -> float:
+        """Send a path of joint configurations as one trajectory; returns its duration."""
+        traj = JointTrajectory()
+        traj.joint_names = list(JOINT_NAMES)
+        t = 0.0
+        for a, b in zip(path, path[1:]):
+            t += max(0.4, max(abs(x - y) for x, y in zip(a, b)) / self.max_speed)
+            pt = JointTrajectoryPoint()
+            pt.positions = [float(v) for v in b]
+            pt.time_from_start = to_duration(t)
+            traj.points.append(pt)
+        self._arm_pub.publish(traj)
+        return t
 
     def home(self, seconds: Optional[float] = None):
         self.move_joints(home_joints(), seconds)
@@ -149,7 +195,8 @@ class ArmClient:
             if not res.success:
                 self.node.get_logger().error(f"move_pose({x:.3f}, {y:.3f}, {z:.3f}) failed: {res.message}")
                 return res
-            self.move_joints(res.joints, seconds, wait)
+            if not self.move_joints(res.joints, seconds, wait):
+                return IKResult(False, res.joints, self.last_error)
             return res
 
         start = forward_kinematics(self.q)
@@ -174,6 +221,14 @@ class ArmClient:
             pt.positions = [float(v) for v in q]
             pt.time_from_start = to_duration(seconds * a)
             traj.points.append(pt)
+        if self.planner is not None:
+            if self.world_update:
+                self.world_update()
+            hit = self.planner.straight_line_blocked([pt.positions for pt in traj.points], [tuple(p0[:2]), (x, y)])
+            if hit:
+                self.last_error = f"the straight path would hit the {hit}"
+                self.node.get_logger().warn(self.last_error)
+                return IKResult(False, None, self.last_error)
         self._arm_pub.publish(traj)
         if wait:
             self._wait_for(q, seconds)
