@@ -88,8 +88,8 @@ def reach(ch, x, y, z, seed=None):
     Joint angles putting the jaw's tip at (x, y, z) in the arm's base frame,
     pointing as close to straight down as this arm can: the SO-101 can't point
     straight down near its own base, so it tilts the approach outwards in 15
-    degree steps until the pose is possible. Returns (angles, tilt in degrees)
-    or (None, None).
+    degree steps, and failing that takes any approach that reaches the point.
+    Returns (angles, degrees away from straight down) or (None, None).
     """
     r = math.hypot(x, y) or 1.0
     out = np.array([x / r, y / r, 0.0])
@@ -99,7 +99,11 @@ def reach(ch, x, y, z, seed=None):
         q, ok, _ = ch.ik([x, y, z], point=point, axis=[1, 0, 0], seed=seed)
         if ok:
             return q, tilt
-    return None, None
+    q, ok, _ = ch.ik([x, y, z], seed=seed)  # any approach that reaches the point
+    if not ok:
+        return None, None
+    down = -ch.fk(q)[2, 0]  # how much the jaw's axis points down
+    return q, round(math.degrees(math.acos(max(-1.0, min(1.0, down)))))
 
 
 # ----------------------------------------------------------------- the driver
