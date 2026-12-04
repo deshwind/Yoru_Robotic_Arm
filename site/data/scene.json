@@ -1,0 +1,167 @@
+[
+ {
+  "name": "red_block",
+  "kind": "red_block",
+  "label": "red wooden block",
+  "shape": "box",
+  "size": [
+   0.04,
+   0.04,
+   0.04
+  ],
+  "height": 0.04,
+  "color": [
+   0.85,
+   0.15,
+   0.12
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "flat": false,
+  "mesh": null,
+  "x": 0.3,
+  "y": -0.24,
+  "yaw": 0.0
+ },
+ {
+  "name": "green_block",
+  "kind": "green_block",
+  "label": "green wooden block",
+  "shape": "box",
+  "size": [
+   0.04,
+   0.04,
+   0.04
+  ],
+  "height": 0.04,
+  "color": [
+   0.2,
+   0.7,
+   0.25
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "flat": false,
+  "mesh": null,
+  "x": 0.42,
+  "y": -0.2,
+  "yaw": 0.35
+ },
+ {
+  "name": "blue_block",
+  "kind": "blue_block",
+  "label": "blue wooden block",
+  "shape": "box",
+  "size": [
+   0.04,
+   0.04,
+   0.04
+  ],
+  "height": 0.04,
+  "color": [
+   0.15,
+   0.35,
+   0.85
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "flat": false,
+  "mesh": null,
+  "x": 0.3,
+  "y": 0.2,
+  "yaw": -0.2
+ },
+ {
+  "name": "glass",
+  "kind": "glass",
+  "label": "drinking glass",
+  "shape": "cylinder",
+  "size": [
+   0.028,
+   0.09
+  ],
+  "height": 0.09,
+  "color": [
+   0.82,
+   0.92,
+   0.98
+  ],
+  "alpha": 0.45,
+  "fragile": true,
+  "flat": false,
+  "mesh": "meshes/glass.json",
+  "x": 0.3,
+  "y": -0.09,
+  "yaw": 0.0
+ },
+ {
+  "name": "egg",
+  "kind": "egg",
+  "label": "egg",
+  "shape": "cylinder",
+  "size": [
+   0.0205,
+   0.055
+  ],
+  "height": 0.055,
+  "color": [
+   0.96,
+   0.91,
+   0.8
+  ],
+  "alpha": 1.0,
+  "fragile": true,
+  "flat": false,
+  "mesh": "meshes/egg.json",
+  "x": 0.42,
+  "y": -0.04,
+  "yaw": 0.0
+ },
+ {
+  "name": "sponge",
+  "kind": "sponge",
+  "label": "kitchen sponge",
+  "shape": "box",
+  "size": [
+   0.07,
+   0.045,
+   0.035
+  ],
+  "height": 0.035,
+  "color": [
+   0.98,
+   0.85,
+   0.2
+  ],
+  "alpha": 1.0,
+  "fragile": false,
+  "flat": false,
+  "mesh": null,
+  "x": 0.3,
+  "y": 0.06,
+  "yaw": 0.0
+ },
+ {
+  "name": "can",
+  "kind": "can",
+  "label": "soda can",
+  "shape": "cylinder",
+  "size": [
+   0.033,
+   0.115
+  ],
+  "height": 0.115,
+  "color": [
+   0.8,
+   0.12,
+   0.12
+  ],
+  "alpha": 1.0,
+  "fragile": true,
+  "flat": false,
+  "mesh": "meshes/can.json",
+  "x": 0.42,
+  "y": 0.1,
+  "yaw": 0.0
+ }
+]

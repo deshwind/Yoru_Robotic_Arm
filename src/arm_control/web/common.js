@@ -310,17 +310,20 @@
       return { pos, nor, count: P.length / 3 };
     }
 
-    /** Fetch the robot description and its meshes (retries until web_control has them). */
-    async load() {
+    /**
+     * Fetch the robot description and its meshes (retries until web_control has them).
+     * src: where from; defaults to the live server. The online demo passes static files.
+     */
+    async load(src = api) {
       let robot;
       for (;;) {
-        robot = await api.robot().catch(() => null);
+        robot = await src.robot().catch(() => null);
         if (robot && robot.joints) break;
         await new Promise((r) => setTimeout(r, 1000));
       }
       const urls = new Set();
       for (const vis of Object.values(robot.links)) for (const v of vis) if (v.mesh) urls.add(v.mesh);
-      const scene = await api.scene().catch(() => []);
+      const scene = await src.scene().catch(() => []);
       for (const o of Array.isArray(scene) ? scene : []) {
         this.scene[o.name] = o;
         if (o.mesh) urls.add(o.mesh);
