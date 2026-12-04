@@ -217,6 +217,14 @@ The ✋ button: move your hand in front of the webcam and the arm copies it
 to grip. Hand tracking (Google MediaPipe) runs in the browser; the picture
 never leaves the computer. Also in the online demo.
 
+### A real arm for later: SO-101
+
+No hardware yet? [docs/so101.md](docs/so101.md): the affordable open-source
+SO-101 (about $122 in parts), its digital twin in Gazebo
+(`ros2 launch so101_description so101_sim.launch.py`), and a driver for its
+Feetech servos that listens on the twin's topics, so the same code drives the
+real arm. Includes a parts list with prices and step-by-step calibration.
+
 ### Real hardware
 
 See [docs/hardware.md](docs/hardware.md): finger force sensors on an Arduino
