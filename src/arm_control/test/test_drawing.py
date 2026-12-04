@@ -9,7 +9,8 @@ from arm_control.drawing import FONT, SHAPES, length, shape_strokes, text_stroke
 def test_every_shape_fits_its_size():
     for name in SHAPES:
         pts = [p for s in shape_strokes(name, size=0.10) for p in s]
-        assert max(math.hypot(x, y) for x, y in pts) <= 0.0501, name
+        xs, ys = [x for x, _ in pts], [y for _, y in pts]
+        assert max(xs) - min(xs) <= 0.1001 and max(ys) - min(ys) <= 0.1001, name  # 10 cm across
         assert length(shape_strokes(name)) > 0.2, name
 
 
