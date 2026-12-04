@@ -52,13 +52,27 @@ again doesn't fix a camera that's mounted wrong.
 
 ## Coping 2: calibrate the camera
 
-**Hand–eye calibration** measures the camera's error once: the arm picks a
-block up by touch (the closing fingers centre it), puts it down at a spot it
-knows exactly, steps back and looks. Where the camera says the block is,
-minus where the hand put it, is the camera's error, and it's taken off every
-detection from then on (`calibrate_camera()` in `skills.py`). Real robots do
-the same with a printed pattern (a checkerboard or ArUco markers) seen from
-many poses.
+**Hand–eye calibration** measures the camera's error with something the hand
+knows for sure: Yoru Arm picks a block up, puts it back, and **centres it by
+touch** (a pinch, then a second pinch with the hand turned 90 degrees, so
+the block ends up exactly under the hand, whatever the camera thinks). Then
+it steps back and looks: where the camera says the block is, minus where the
+hand put it, is the camera's error, and it's taken off every detection from
+then on (`calibrate_camera()` in `skills.py`).
+
+What it measured, in the Rough world:
+
+| Where | Error |
+|---|---|
+| The camera's reading from the normal look pose | about 19 mm |
+| Where the fingers closed, after the close look | about 11 mm |
+| The camera's error at the calibration pose | 3 mm (now corrected) |
+
+So one calibration fixed the pose it was made at, but the error is different
+at other poses: the joints' errors and the camera's tilt both depend on how
+the arm is bent. That's why real hand–eye calibration takes **many** views
+from many poses (usually of a printed checkerboard or ArUco markers) and
+solves for the camera's exact mounting, instead of one correction.
 
 ## Try it
 

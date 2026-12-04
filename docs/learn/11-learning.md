@@ -58,8 +58,9 @@ The `learned_push` skill runs the trained brain in Gazebo: about ten times a
 second it gets the same six numbers (from the simulator's exact object
 positions) and moves the hand where the brain says. Gazebo's physics isn't the
 practice world's physics (the real fist isn't a disc, the block is 4 cm, not
-5, friction behaves differently), so it doesn't work quite as well there.
-That difference is the famous **sim-to-real gap**, and closing it is a big
+5, friction behaves differently), so how well the brain carries over is
+something to measure, not assume (`scripts/push_trials.py` does it). Any
+difference is the famous **sim-to-real gap**, and closing it is a big
 part of real robot learning: make the practice world more realistic, add
 random variations so the brain copes with anything ("domain
 randomization"), or keep learning on the real robot.

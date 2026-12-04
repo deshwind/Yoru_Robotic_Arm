@@ -326,7 +326,7 @@ class RobotSkills:
             d.x, d.y = d.x - cx, d.y - cy
         return dets
 
-    def calibrate_camera(self, object_id: int, spot=(0.32, -0.06)) -> dict:
+    def calibrate_camera(self, object_id: int, spot=None) -> dict:
         """
         Hand-eye calibration, the simple version: pick a block up by touch
         (the closing fingers centre it), put it down at a spot we know
@@ -338,10 +338,23 @@ class RobotSkills:
         res = self.pick(object_id)
         if not res.get("ok"):
             return {"ok": False, "error": f"couldn't pick up the block: {res.get('error')}"}
+        spot = spot or self.last_pick_xy  # by default: right where it came from (clear now)
         res = self.place_on_table(*spot)
         if not res.get("ok"):
             return {"ok": False, "error": f"couldn't put it down: {res.get('error')}"}
         with self.lock:
+            # centre it by touch: a pinch pushes it into the middle across the fingers; a second
+            # pinch with the hand turned 90 degrees does the other direction. Now it's right
+            # under the hand, wherever the camera thinks it is.
+            z = 0.026
+            for yaw in (0.0, math.pi / 2):
+                self.arm.gripper_open(80)
+                if not self._travel(spot[0], spot[1], z, yaw).success:
+                    return {"ok": False, "error": "can't reach it to centre it"}
+                self.arm.grip(2.0)
+                self.arm.sleep(0.3)
+                self.arm.gripper_open(80)
+                self.arm.move_pose(spot[0], spot[1], 0.10, yaw=yaw, straight=True, touching=[spot])
             K = self._info
             look = self.camera_spot_above(spot[0], spot[1], K, (0.19, 0.23, 0.27)) if K is not None else None
             if look is None or not self._travel(*look).success:
