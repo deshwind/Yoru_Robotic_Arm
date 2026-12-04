@@ -27,6 +27,7 @@ State, on /gripper/state (std_msgs/String, JSON, 20 Hz):
 """
 
 import json
+import random
 import os
 import signal
 import time
@@ -68,6 +69,10 @@ class GripController(Node):
         self.state_pub = self.create_publisher(String, "/gripper/state", 10)
         self.create_subscription(JointState, "/joint_states", self._on_js, 10)
         self.create_subscription(Float64MultiArray, "/gripper/flex", self._on_flex, 10)
+        # realism.py: noisy finger sensors, on purpose
+        self.flex_noise = 0.0
+        self.create_subscription(String, "/yoru/realism", self._on_realism,
+                                 QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self.create_subscription(String, "/gripper/command", self._on_command, 10)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.create_subscription(String, "/gripper/grasped", self._on_grasped, latched)
@@ -111,7 +116,14 @@ class GripController(Node):
 
     def _on_flex(self, msg: Float64MultiArray):
         if len(msg.data) >= 2:
-            self.force = [float(msg.data[0]), float(msg.data[1])]
+            noise = (lambda: random.gauss(0.0, self.flex_noise)) if self.flex_noise else (lambda: 0.0)
+            self.force = [max(0.0, float(msg.data[0]) + noise()), max(0.0, float(msg.data[1]) + noise())]
+
+    def _on_realism(self, msg: String):
+        try:
+            self.flex_noise = float(json.loads(msg.data).get("flex_noise_n", 0.0))
+        except (ValueError, AttributeError):
+            pass
 
     def _on_grasped(self, msg: String):
         self.grasped = msg.data

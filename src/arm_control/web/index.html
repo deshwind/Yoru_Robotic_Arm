@@ -266,6 +266,8 @@
   .deskcols video, .deskcols img { width: 100%; border-radius: 10px; background: #000; display: block; }
   #desklist { margin: 8px 0; padding-left: 20px; font-size: 13px; } #desklist li { text-transform: capitalize; }
   @media (max-width: 860px) { .deskcols { grid-template-columns: 1fr; } }
+  .selrow { display: flex; gap: 10px; align-items: flex-start; } .selrow > span { flex: 1; } .selrow small { display: block; color: var(--muted); font-size: 11.5px; }
+  .selrow select { background: var(--input); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
   .handpanel { position: fixed; left: 14px; bottom: 14px; z-index: 72; width: 280px; background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
   .hphead { display: flex; align-items: center; } .hphead .sp { flex: 1; }
   .hpview { position: relative; border-radius: 8px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
@@ -561,6 +563,9 @@
   <label><input type="checkbox" id="set-speak"><span>Spoken feedback<small>Say out loud what the arm did.</small></span></label>
   <label><input type="checkbox" id="set-sound"><span>Sound effects<small>Little sounds when it picks, places, slips or stops.</small></span></label>
   <label><input type="checkbox" id="set-careful"><span>Slow &amp; careful<small>Half speed for every move. Good when trying something new.</small></span></label>
+  <label class="selrow"><span>Realism<small>Make the world messy on purpose, like real hardware: camera noise, a slightly mis-placed camera, joints a fraction of a degree off.</small></span>
+    <select id="set-realism"><option value="perfect">Perfect</option><option value="realistic">Realistic</option><option value="rough">Rough</option></select></label>
+  <label><input type="checkbox" id="set-coping"><span>Look again up close before gripping<small>The camera rides on the hand: a close look cancels most of the joint errors. Turn off to see the difference.</small></span></label>
   <button class="btn" id="set-forget" title="Each object's lightest safe grip and rough weight are remembered between runs">Forget learned grips</button>
   <label><input type="checkbox" id="set-ai"><span>AI assistant (chat)<small>Talk to Claude in your own words. Needs an API key with credit.</small></span></label>
 </div>

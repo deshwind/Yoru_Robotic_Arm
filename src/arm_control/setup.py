@@ -8,13 +8,15 @@ package_name = "arm_control"
 setup(
     name=package_name,
     version="0.1.0",
-    packages=[package_name],
+    packages=[package_name, package_name + ".learning"],
+    package_data={package_name + ".learning": ["push_policy.json"]},
     data_files=[
         ("share/ament_index/resource_index/packages", ["resource/" + package_name]),
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/web", [f for f in glob("web/*") if os.path.isfile(f)]),
         # the lessons (docs/learn) are served by the app at /lessons/
         ("share/" + package_name + "/web/lessons", glob("../../docs/learn/*.md")),
+        ("share/" + package_name + "/web/images", glob("../../docs/images/*.png") + glob("../../docs/images/*.jpg")),
     ],
     install_requires=["setuptools"],
     zip_safe=True,
@@ -26,6 +28,9 @@ setup(
     entry_points={
         "console_scripts": [
             "ik_node = arm_control.ik_node:main",
+            "so101_driver = arm_control.so101:driver_main",
+            "so101_calibrate = arm_control.so101:calibrate_main",
+            "so101_demo = arm_control.so101:demo_main",
             "joint_sliders = arm_control.joint_sliders:main",
             "goto = arm_control.goto:main",
             "draw_circle = arm_control.draw_circle:main",

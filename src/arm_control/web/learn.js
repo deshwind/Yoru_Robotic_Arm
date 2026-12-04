@@ -18,6 +18,7 @@
     ["03-forward-kinematics", "3. Forward kinematics"], ["04-inverse-kinematics", "4. Inverse kinematics"],
     ["05-controllers", "5. Controllers"], ["06-touch", "6. Touch and grip"], ["07-seeing", "7. Seeing"],
     ["08-planning", "8. Not crashing: planning"], ["09-safety", "9. Safety"],
+    ["10-real-world", "10. The real world is messy"], ["11-learning", "11. Learning by trial and error"],
   ];
 
   // =============================================================== markdown
@@ -25,6 +26,7 @@
     s = esc(s);
     s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
     s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<i>$2</i>");
+    s = s.replace(/!\[([^\]]*)\]\(\.\.\/images\/([\w.-]+)\)/g, '<img class="lessonimg" alt="$1" src="images/$2">');
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, text, url) => {
       const m = url.match(/^([\w-]+)\.md(#.*)?$/); // another chapter
       if (m) return `<a href="#${m[1]}">${text}</a>`;
@@ -322,6 +324,107 @@
     computeC(); draw();
   };
 
+  // Learning to push, in the browser: the same practice world and neuroevolution as
+  // arm_control/learning (push_env.py, train.py), small enough to train in seconds
+  const PUSH = { DT: 0.1, HAND_R: 0.015, HALF: 0.025, MAX_V: 0.10, FRICTION: 0.55, X: [0.22, 0.46], Y: [-0.2, 0.2] };
+  function pushWorld(rand) {
+    const blk = [0.28 + rand() * 0.12, -0.1 + rand() * 0.2];
+    let goal;
+    for (;;) {
+      const a = rand() * 6.283, d = 0.06 + rand() * 0.08;
+      goal = [blk[0] + d * Math.cos(a), blk[1] + d * Math.sin(a)];
+      if (goal[0] > PUSH.X[0] + 0.03 && goal[0] < PUSH.X[1] - 0.03 && goal[1] > PUSH.Y[0] + 0.03 && goal[1] < PUSH.Y[1] - 0.03) break;
+    }
+    let hand = [blk[0] + (rand() - 0.5) * 0.2, blk[1] + (rand() - 0.5) * 0.2];
+    if (Math.max(Math.abs(hand[0] - blk[0]), Math.abs(hand[1] - blk[1])) < PUSH.HALF + PUSH.HAND_R) hand = [blk[0] - 0.07, blk[1]];
+    return { blk, goal, hand, hv: [0, 0], bv: [0, 0], done: false, t: 0 };
+  }
+  const obsOf = (w) => [(w.blk[0] - w.hand[0]) * 10, (w.blk[1] - w.hand[1]) * 10, (w.goal[0] - w.blk[0]) * 10, (w.goal[1] - w.blk[1]) * 10, w.hv[0] / PUSH.MAX_V, w.hv[1] / PUSH.MAX_V];
+  function pushStep(w, a) {
+    const cl = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    w.hv = [cl(a[0], -1, 1) * PUSH.MAX_V, cl(a[1], -1, 1) * PUSH.MAX_V];
+    w.hand = [cl(w.hand[0] + w.hv[0] * PUSH.DT, PUSH.X[0], PUSH.X[1]), cl(w.hand[1] + w.hv[1] * PUSH.DT, PUSH.Y[0], PUSH.Y[1])];
+    const d = [w.blk[0] - w.hand[0], w.blk[1] - w.hand[1]];
+    const near = [cl(-d[0], -PUSH.HALF, PUSH.HALF), cl(-d[1], -PUSH.HALF, PUSH.HALF)], away = [-d[0] - near[0], -d[1] - near[1]];
+    const dist = Math.hypot(...away);
+    let n, ov;
+    if (dist === 0) { const ax = Math.abs(d[0]) > Math.abs(d[1]) ? 0 : 1; n = [0, 0]; n[ax] = Math.sign(d[ax]); ov = PUSH.HAND_R; }
+    else { n = [-away[0] / dist, -away[1] / dist]; ov = Math.max(0, PUSH.HAND_R - dist); }
+    if (ov > 0) { w.blk = [w.blk[0] + n[0] * ov, w.blk[1] + n[1] * ov]; w.bv = [w.bv[0] + n[0] * ov / PUSH.DT * 0.5, w.bv[1] + n[1] * ov / PUSH.DT * 0.5]; }
+    w.blk = [cl(w.blk[0] + w.bv[0] * PUSH.DT, PUSH.X[0], PUSH.X[1]), cl(w.blk[1] + w.bv[1] * PUSH.DT, PUSH.Y[0], PUSH.Y[1])];
+    w.bv = [w.bv[0] * PUSH.FRICTION, w.bv[1] * PUSH.FRICTION];
+    const gd = Math.hypot(w.goal[0] - w.blk[0], w.goal[1] - w.blk[1]);
+    const rew = -gd * 10 - 0.2 * Math.max(0, Math.hypot(...d) - 0.06) + (gd < 0.015 ? 20 : 0);
+    w.done = gd < 0.015; w.t++;
+    return rew;
+  }
+  const NP = 6 * 16 + 16 + 16 * 2 + 2;
+  function brainAct(th, o) {
+    const h = new Array(16);
+    for (let j = 0; j < 16; j++) { let s = th[96 + j]; for (let i = 0; i < 6; i++) s += o[i] * th[i * 16 + j]; h[j] = Math.tanh(s); }
+    const out = [0, 0];
+    for (let k = 0; k < 2; k++) { let s = th[112 + 32 + k]; for (let j = 0; j < 16; j++) s += h[j] * th[112 + j * 2 + k]; out[k] = Math.tanh(s); }
+    return out;
+  }
+  WIDGETS.learning = (host) => {
+    host.append(el("div", { class: "wtitle" }, "Try it: watch a brain learn to push"),
+      el("div", { class: "wsub" }, "Top view of the table: the purple disc is the closed hand, the square the block, the ring the goal. Train tries 64 random brains, keeps the 10 best, breeds the next generation from them, and repeats."));
+    const world = el("canvas", { width: 300, height: 240, class: "plot" }), curve = el("canvas", { width: 300, height: 240, class: "plot" });
+    const out = el("div", { class: "wout" });
+    host.append(el("div", { class: "wgrid" }, world, curve));
+    let seed = 1;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const gauss = () => Math.sqrt(-2 * Math.log(rand() + 1e-12)) * Math.cos(6.283 * rand());
+    let mean = new Array(NP).fill(0), std = new Array(NP).fill(0.5), hist = [], gen = 0, training = false, show = null;
+    const drawWorld = (w) => {
+      const g = world.getContext("2d"), W = world.width, H = world.height, S = W / 0.42;
+      const P = (x, y) => [W / 2 - (y) * S, H - (x - 0.2) * S]; // x away from you (up), y to the left
+      g.clearRect(0, 0, W, H);
+      if (!w) return;
+      g.strokeStyle = "#4fd1a5"; g.lineWidth = 2; g.beginPath(); g.arc(...P(...w.goal), 0.015 * S, 0, 7); g.stroke();
+      g.fillStyle = "#d63b33"; const [bx, by] = P(...w.blk); g.fillRect(bx - PUSH.HALF * S, by - PUSH.HALF * S, 2 * PUSH.HALF * S, 2 * PUSH.HALF * S);
+      g.fillStyle = "#9b87f5"; g.beginPath(); g.arc(...P(...w.hand), PUSH.HAND_R * S, 0, 7); g.fill();
+    };
+    const drawCurve = () => {
+      const g = curve.getContext("2d"), W = curve.width, H = curve.height;
+      g.clearRect(0, 0, W, H);
+      g.strokeStyle = "#2a2a34"; g.lineWidth = 1;
+      for (const v of [0, 50, 100]) { const y = H - 20 - v / 100 * (H - 40); g.beginPath(); g.moveTo(30, y); g.lineTo(W - 8, y); g.stroke(); g.fillStyle = "#8c8c99"; g.font = "11px system-ui"; g.fillText(`${v}%`, 2, y + 4); }
+      g.fillText("generation →", W - 80, H - 4);
+      if (!hist.length) return;
+      g.strokeStyle = "#9b87f5"; g.lineWidth = 2; g.beginPath();
+      hist.forEach((v, i) => { const x = 30 + (i / Math.max(40, hist.length - 1)) * (W - 40), y = H - 20 - v * (H - 40); i ? g.lineTo(x, y) : g.moveTo(x, y); });
+      g.stroke();
+    };
+    const score = (th, worlds) => { let tot = 0, wins = 0; for (const w0 of worlds) { const w = JSON.parse(JSON.stringify(w0)); for (let t = 0; t < 120 && !w.done; t++) tot += pushStep(w, brainAct(th, obsOf(w))); wins += w.done; } return [tot / worlds.length, wins / worlds.length]; };
+    async function train() {
+      if (training) { training = false; return; }
+      training = true; trainBtn.textContent = "Pause";
+      while (training && gen < 80) {
+        const worlds = Array.from({ length: 8 }, () => pushWorld(rand));
+        const pop = Array.from({ length: 64 }, (_, k) => mean.map((m, i) => (k === 0 ? m : m + std[i] * gauss())));
+        const scored = pop.map((th) => [score(th, worlds)[0], th]).sort((a, b) => b[0] - a[0]).slice(0, 10).map((x) => x[1]);
+        mean = mean.map((_, i) => scored.reduce((s, th) => s + th[i], 0) / 10);
+        std = std.map((_, i) => Math.sqrt(scored.reduce((s, th) => s + (th[i] - mean[i]) ** 2, 0) / 10) + 0.02 * (1 - gen / 80));
+        const test = Array.from({ length: 24 }, () => pushWorld(rand));
+        hist.push(score(mean, test)[1]); gen++;
+        out.textContent = `generation ${gen}: the best guess pushes the block onto the goal in ${Math.round(hist[hist.length - 1] * 100)}% of 24 new tries`;
+        drawCurve();
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      training = false; trainBtn.textContent = gen >= 80 ? "Trained ✓" : "Train";
+    }
+    function watch() {
+      cancelAnimationFrame(show);
+      const w = pushWorld(rand); let t = 0;
+      const stepAnim = () => { if (w.done || t++ > 150) { drawWorld(w); out.textContent = w.done ? "✓ On the goal!" : "✗ Not this time"; return; } pushStep(w, brainAct(mean, obsOf(w))); drawWorld(w); show = requestAnimationFrame(stepAnim); };
+      stepAnim();
+    }
+    const trainBtn = el("button", { class: "btn primary", onclick: train }, "Train");
+    host.append(el("div", { class: "row" }, trainBtn, el("button", { class: "btn", onclick: watch }, "Watch the best brain push")), out);
+    drawWorld(pushWorld(rand)); drawCurve();
+  };
+
   // =============================================================== quizzes
   const QUIZ = {
     "01-robot-arm-basics": [
@@ -402,6 +505,20 @@
     box.appendChild(total);
     host.appendChild(box);
   }
+
+  QUIZ["10-real-world"] = [
+    ["A robot's joints are each off by half a degree. Where does that hurt most?", ["At the base, near the joint", "At the hand: a small angle times a long arm is millimetres", "Nowhere: half a degree is nothing"], 1,
+      "0.5° at the shoulder, with 0.6 m of arm after it, moves the hand about 5 mm."],
+    ["Why does a close look with the wrist camera cancel joint errors?", ["The camera has a better lens up close", "The camera rides on the hand: it measures the object relative to the fingers, so the same error moves both", "It doesn't"], 1,
+      "Eye-in-hand: what matters is the object's position relative to the hand, and that the camera measures directly."],
+    ["Which error does a close look NOT fix?", ["Noisy depth pixels", "A camera mounted a few mm away from where the software thinks", "Joint zero marks"], 1,
+      "A mis-placed camera is wrong in the same way from every pose: it needs calibrating."],
+  ];
+  QUIZ["11-learning"] = [
+    ["What tells a learning robot what you want?", ["The reward (score)", "The neural network's size", "Gazebo"], 0, "The reward is the only description of the goal; the rest it works out."],
+    ["Why practise in a simple 2D world instead of Gazebo?", ["It looks nicer", "Learning needs thousands of tries: the simple world does thousands a second", "Gazebo can't push"], 1, "Speed: a generation of 2,048 pushes takes a fraction of a second."],
+    ["The brain works less well in Gazebo than in its practice world. That's called…", ["over-fitting the camera", "the sim-to-real gap", "a bug"], 1, "The practice world's physics isn't the real one; closing that gap is a big part of robot learning."],
+  ];
 
   // =============================================================== challenges
   const TEMPLATE_FK = `// Two links: L1 = 0.30 m (shoulder to elbow), L2 = 0.25 m (elbow to hand).

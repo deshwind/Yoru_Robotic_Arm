@@ -32,8 +32,9 @@ from sensor_msgs.msg import CameraInfo, Image
 from std_msgs.msg import Empty, String
 
 from arm_control.arm_client import ArmClient, Cancelled
-from arm_control.kinematics import SCAN_POSE, camera_pose, home_joints, solve_pose
+from arm_control.kinematics import SCAN_POSE, camera_pose, forward_kinematics, home_joints, solve_pose
 from arm_control.planning import Obstacle, Planner
+from arm_control.realism import Realism
 from arm_control.perception import Detection, annotate, detect_objects, grasp_plan, image_to_base64, pixel_to_table
 
 TRAY = (0.08, 0.36)  # tray centre (base_link); 24 cm square
@@ -88,6 +89,10 @@ class RobotSkills:
         # positions; without it the last camera look is used.
         self.obstacles_fn: Optional[Callable[[], list]] = None
         self.drawing = False  # while the pen is going over the paper
+        self.realism = Realism("perfect")  # realism.py: noise and calibration errors, on purpose
+        self.coping = True  # with realism on: look again from close up before every grip
+        self.last_grasp_true = None  # where the fingers really closed (x, y), for experiments
+        self.camera_correction = (0.0, 0.0)  # from calibrate_camera(): taken off every detection (m)
         self.pouring: Optional[dict] = None  # while tipped over: what and where (the 3D view draws the stream)
         self.arm.planner = Planner()
         self.arm.world_update = self._update_world
@@ -293,7 +298,7 @@ class RobotSkills:
             if shot is None:
                 return {"ok": False, "error": "no image from the wrist camera (is Gazebo running?)"}
             rgb, depth, K, q = shot
-            dets = detect_objects(rgb, depth, K, camera_pose(q))
+            dets = self._detect(rgb, depth, K, q)
             self.last_look_rgb = rgb
             self.last_look_q = q
             self.detections = {d.id: d for d in dets}
@@ -309,6 +314,58 @@ class RobotSkills:
                 "image_b64": self.last_image_b64,
             }
 
+    def _detect(self, rgb, depth, K, q):
+        """
+        Find objects, through the realism filter (noisy depth, the camera a
+        little off where we think), then minus the camera correction found by
+        calibrate_camera().
+        """
+        dets = detect_objects(rgb, self.realism.depth(depth), K, self.realism.camera_pose(camera_pose(q)))
+        cx, cy = self.camera_correction
+        for d in dets:
+            d.x, d.y = d.x - cx, d.y - cy
+        return dets
+
+    def calibrate_camera(self, object_id: int, spot=(0.32, -0.06)) -> dict:
+        """
+        Hand-eye calibration, the simple version: pick a block up by touch
+        (the closing fingers centre it), put it down at a spot we know
+        exactly, step back and look at it from the close-look height. Where
+        the camera says it is minus where the hand put it = the camera's
+        error, taken off every detection from now on.
+        """
+        self.camera_correction = (0.0, 0.0)
+        res = self.pick(object_id)
+        if not res.get("ok"):
+            return {"ok": False, "error": f"couldn't pick up the block: {res.get('error')}"}
+        res = self.place_on_table(*spot)
+        if not res.get("ok"):
+            return {"ok": False, "error": f"couldn't put it down: {res.get('error')}"}
+        with self.lock:
+            K = self._info
+            look = self.camera_spot_above(spot[0], spot[1], K, (0.19, 0.23, 0.27)) if K is not None else None
+            if look is None or not self._travel(*look).success:
+                return {"ok": False, "error": "can't look at it from close up"}
+            shot = self._snapshot()
+            if shot is None:
+                return {"ok": False, "error": "no picture from the camera"}
+            near = [d for d in self._detect(*shot) if math.hypot(d.x - spot[0], d.y - spot[1]) < 0.05]
+            if not near:
+                return {"ok": False, "error": "I can't see the block where I put it"}
+            d = min(near, key=lambda d: math.hypot(d.x - spot[0], d.y - spot[1]))
+            self.camera_correction = (d.x - spot[0], d.y - spot[1])
+            self.detections = {}
+            mm = [round(v * 1000, 1) for v in self.camera_correction]
+            self.notify("calibrated", {"mm": mm})
+            return {"ok": True, "correction_mm": mm}
+
+    def set_realism(self, level: str, coping: bool):
+        if level != self.realism.level.name:
+            self.camera_correction = (0.0, 0.0)  # a different camera error: calibrate again
+        self.realism.set(level)
+        self.coping = coping
+        self.arm.joint_bias = list(self.realism.joint_bias)
+
     def _snapshot(self):
         """(rgb, depth, K, q): a fresh picture taken after the arm stopped, or None."""
         self.arm.sleep(0.4)  # let the arm settle
@@ -319,14 +376,14 @@ class RobotSkills:
             self.arm.sleep(0.05)
         return self._rgb.copy(), self._depth.copy(), self._info, list(self.arm.q)
 
-    def camera_spot_above(self, x, y, K):
+    def camera_spot_above(self, x, y, K, heights=(SCAN_POSE[2], 0.29, 0.25)):
         """
         (tool x, y, z, yaw) that puts the middle of the camera picture on (x, y),
         or None if the arm can't get there. The camera sits 55 mm to one side of
         the gripper, so turning the wrist moves the view: turned round, the
         camera looks further out than the arm could reach facing forward.
         """
-        for z in (SCAN_POSE[2], 0.29, 0.25):
+        for z in heights:
             for yaw in (0.0, 3.0, -3.0, 1.57, -1.57):
                 # first guess: the picture's middle is ~55 mm behind the tool (turned with the wrist)
                 tx, ty, q = x + 0.055 * math.cos(yaw), y + 0.055 * math.sin(yaw), self.arm.q
@@ -350,14 +407,18 @@ class RobotSkills:
         camera right above it, and use that measurement instead.
         """
         K = self._info
-        spot = self.camera_spot_above(d.x, d.y, K) if K is not None else None
+        # with realism on, look from low down: the arm is then shaped almost as it
+        # will be when gripping, so the joints' calibration errors move the camera
+        # and the fingers alike, and cancel out
+        heights = (0.19, 0.23, 0.27, SCAN_POSE[2]) if self.realism.active and self.coping else (SCAN_POSE[2], 0.29, 0.25)
+        spot = self.camera_spot_above(d.x, d.y, K, heights) if K is not None else None
         if spot is None or not self._travel(*spot).success:
             return d
         shot = self._snapshot()
         if shot is None:
             return d
         rgb, depth, K, q = shot
-        near = [n for n in detect_objects(rgb, depth, K, camera_pose(q))
+        near = [n for n in self._detect(rgb, depth, K, q)
                 if math.hypot(n.x - d.x, n.y - d.y) < 0.04 and not n.partial]
         if not near:
             return d
@@ -393,11 +454,15 @@ class RobotSkills:
         with self.lock:
             self.arm.reset_cancel()
             d = self.detections.get(int(object_id))
+            self.last_grasp_true = None  # (set again below, once the fingers really close on it)
             if d is None:
                 return {"ok": False, "error": f"no object #{object_id}; call look_at_table first"}
             if self.held:
                 return {"ok": False, "error": f"already holding object #{self.held['id']}; place it first"}
-            if d.partial:  # cut off at the edge of the picture: measure it properly first
+            # cut off at the edge of the picture: measure it properly first. With
+            # realism on, always: seen from right above, the camera (riding on the
+            # hand) measures it relative to the fingers, so joint errors cancel out
+            if d.partial or (self.realism.active and self.coping):
                 d = self._closer_look(d)
             if d.width > MAX_GRIP_WIDTH:
                 return {"ok": False, "error": f"it's {d.width * 1000:.0f} mm wide and the hand opens to 74 mm: "
@@ -432,6 +497,9 @@ class RobotSkills:
             if not res.success:
                 self.arm.move_pose(x, y, travel, yaw=yaw, straight=True)
                 return {"ok": False, "error": f"can't reach object #{d.id}: {res.message}"}
+            # where the fingers REALLY are (true joints = believed + calibration error), for realism experiments
+            tq = [a + b for a, b in zip(self.arm.q, self.arm.joint_bias)]
+            self.last_grasp_true = [float(v) for v in forward_kinematics(tq)[:2, 3]]
             g = self.arm.grip(1.0 if auto else force_n)
             if not g.get("holding"):
                 self.arm.gripper_open(80)
@@ -754,6 +822,65 @@ class RobotSkills:
             self.arm.move_pose(cx, cy, max(self.safe_height(), z_up), straight=True, allow=allow)
             self.notify("drew", {"strokes": len(strokes)})
             return {"ok": True, "strokes": len(strokes)}
+
+    def learned_push(self, object_id: int, x: float, y: float, block_xy, max_steps: int = 160) -> dict:
+        """
+        Push with the brain trained in the practice world (learning/train.py):
+        about 10 times a second it gets the same 6 numbers it practised with
+        (block - hand, goal - block, hand speed) and says which way to move the
+        closed hand. block_xy() -> where the block really is now (the
+        simulator's exact positions here; a real robot would use its camera).
+        """
+        from arm_control.learning.train import load, policy
+        from arm_control.learning import push_env as E
+
+        with self.lock:
+            self.arm.reset_cancel()
+            d = self.detections.get(int(object_id))
+            if d is None:
+                return {"ok": False, "error": f"no object #{object_id}; look first"}
+            if self.held:
+                return {"ok": False, "error": "put down what I'm holding first"}
+            brain = policy(load())
+            bx, by = block_xy()
+            ux, uy = x - bx, y - by
+            dist0 = math.hypot(ux, uy)
+            if dist0 < 0.015:
+                return {"ok": True, "steps": 0, "final_mm": dist0 * 1000}
+            ux, uy = ux / dist0, uy / dist0
+            yaw = math.atan2(uy, ux)  # the camera, on one side of the hand, trails behind
+            z = min(max(0.035, d.height * 0.5 + 0.02), 0.06)
+            self.arm.gripper_open(0)  # a fist
+            start = (bx - ux * 0.07, by - uy * 0.07)
+            res = self._travel(*start, z, yaw)
+            if not res.success:
+                self.arm.gripper_open(80, wait=False)
+                return {"ok": False, "error": f"can't get behind it: {res.message}"}
+            hv = np.zeros(2)
+            steps = 0
+            try:
+                for steps in range(1, max_steps + 1):
+                    bx, by = block_xy()
+                    hx, hy = self.arm.tool_pose()[:2]
+                    if math.hypot(x - bx, y - by) < 0.015:
+                        break
+                    obs = [(bx - hx) * 10, (by - hy) * 10, (x - bx) * 10, (y - by) * 10, hv[0] / E.MAX_SPEED, hv[1] / E.MAX_SPEED]
+                    hv = np.asarray(brain(obs)) * E.MAX_SPEED
+                    tx = min(max(hx + hv[0] * E.DT, E.AREA_X[0]), E.AREA_X[1])
+                    ty = min(max(hy + hv[1] * E.DT, E.AREA_Y[0]), E.AREA_Y[1])
+                    r = self.arm.move_pose(tx, ty, z, yaw=yaw, straight=True, seconds=E.DT, touching=[(bx, by), (x, y)])
+                    if not r.success:
+                        return {"ok": False, "error": f"the brain wanted a move I can't make: {r.message}", "steps": steps}
+            finally:
+                cx, cy = self.arm.tool_pose()[:2]
+                self.arm.move_pose(cx, cy, max(z + 0.08, 0.14), yaw=yaw, straight=True, touching=[(x, y)])
+                self.arm.gripper_open(80, wait=False)
+            bx, by = block_xy()
+            final = math.hypot(x - bx, y - by)
+            self.detections = {}
+            self.notify("pushed", {"label": self.name_of(d.x, d.y, top=d.height), "cm": round(dist0 * 100)})
+            return {"ok": final < 0.015, "steps": steps, "final_mm": round(final * 1000, 1),
+                    "error": None if final < 0.015 else f"the block ended {final * 1000:.0f} mm from the goal"}
 
     def pour(self, x: float = TRAY[0], y: float = TRAY[1], hold_s: float = 2.0) -> dict:
         """

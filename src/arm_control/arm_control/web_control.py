@@ -242,6 +242,9 @@ class WebControlNode(Node):
         self.create_subscription(String, "/robot_description", self._on_description, latched)
         self._estop_pub = self.create_publisher(Bool, "/estop", latched)
         self._brake_pub = self.create_publisher(Float64MultiArray, "/arm_brake/commands", 10)
+        # realism.py settings for grip_controller (finger sensor noise); latched so it gets them on start
+        self._realism_pub = self.create_publisher(
+            String, "/yoru/realism", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         self._brake_q = None  # joint angles the brake holds
         self._estop_pub.publish(Bool(data=False))
         from controller_manager_msgs.srv import SwitchController
@@ -282,7 +285,8 @@ class WebControlNode(Node):
         pos = dict(zip(msg.name, msg.position))
         with self._lock:
             if all(n in pos for n in JOINT_NAMES):
-                self._q = [pos[n] for n in JOINT_NAMES]
+                bias = self.skills.arm.joint_bias if hasattr(self, "skills") else [0.0] * 6
+                self._q = [pos[n] - b for n, b in zip(JOINT_NAMES, bias)]  # what the robot believes (realism.py)
                 self._q_time = time.monotonic()
             if GRIPPER_JOINTS[0] in pos:
                 self._finger = pos[GRIPPER_JOINTS[0]]
@@ -326,7 +330,8 @@ class WebControlNode(Node):
         with self._lock:
             current = self._q
         max_speed = self.get_parameter("max_speed").value * max(0.1, min(speed, 2.0))
-        self._pub.publish(single_point_trajectory(q, travel_time(current, q, max_speed)))
+        sent = [v + b for v, b in zip(q, self.skills.arm.joint_bias)]  # calibration errors (realism.py)
+        self._pub.publish(single_point_trajectory(sent, travel_time(current, q, max_speed)))
         return q
 
     # ---- drawing ------------------------------------------------------------
@@ -497,6 +502,9 @@ class WebControlNode(Node):
             "careful": self.skills.careful,
             "handover_waiting": self.skills.handover_waiting,
             "pouring": self._pour_stream(q),
+            "realism": {"level": self.skills.realism.level.name, "coping": self.skills.coping,
+                        "correction_mm": [round(v * 1000, 1) for v in self.skills.camera_correction],
+                        "last_grasp_true": self.skills.last_grasp_true},
             "ink_version": self._ink_version,
             "memory": self.skills.memory,
             "undo": ({"label": self.skills.moves[-1].get("label"), "kind": self.skills.moves[-1]["kind"]}
@@ -653,7 +661,10 @@ class WebControlNode(Node):
         # let go of anything first: moving an object the gripper holds would yank the arm's grasp
         if self.skills.held or self.skills.arm.grip_state.get("grasped"):
             self._grip_pub.publish(gripper_open_cmd(2000 * GRIPPER_OPEN))
-            time.sleep(1.0)
+            end = time.monotonic() + 3.0  # until the simulator says it has really let go
+            time.sleep(0.5)
+            while self.skills.arm.grip_state.get("grasped") and time.monotonic() < end:
+                time.sleep(0.1)
             self.skills.held = None
         # scene editor: take away what was added, bring back what was removed
         defaults = {o["name"]: o for o in self._default_scene}
@@ -868,6 +879,18 @@ class WebControlNode(Node):
         self._log("scene", "info", f"Copied your desk: {', '.join(made)}")
         return 200, {"ok": True, "message": f"put {len(made)} twin(s) on the robot's table (heights are a guess)", "made": made}
 
+    def api_realism(self, body):
+        """{"level": "perfect" | "realistic" | "rough", "coping": true} -> how messy the world is."""
+        from arm_control.realism import LEVELS
+
+        level = str(body.get("level", self.skills.realism.level.name))
+        if level not in LEVELS:
+            return 400, {"ok": False, "message": f"level must be one of {sorted(LEVELS)}"}
+        self.skills.set_realism(level, bool(body.get("coping", self.skills.coping)))
+        self._realism_pub.publish(String(data=json.dumps({"flex_noise_n": self.skills.realism.level.flex_noise_n})))
+        self._log("settings", "info", f"Realism: {level}" + (", looking again up close before gripping" if self.skills.coping else ""))
+        return 200, {"ok": True, **self.skills.realism.summary(), "coping": self.skills.coping}
+
     def api_stats(self):
         return 200, self.stats.summary({k: dict(v) for k, v in self.skills.memory.items()})
 
@@ -919,6 +942,22 @@ class WebControlNode(Node):
         self.skills.moves = [m for m in self.skills.moves if m.get("label") != info["label"]]
         self._log("scene", "info", f"Took the {info['label']} off the table")
         return 200, {"ok": True, "message": f"removed the {info['label']}"}
+
+    def api_scene_place(self, body):
+        """{"name": "red_block", "x": 0.33, "y": -0.05, "yaw": 0}: put an object exactly there (for experiments)."""
+        bad = self._scene_check()
+        if bad:
+            return bad
+        o = next((o for o in self.scene if o["name"] == body.get("name")), None)
+        if o is None:
+            return 404, {"ok": False, "message": f"no object called {body.get('name')!r}"}
+        x, y, yaw = float(body["x"]), float(body["y"]), float(body.get("yaw", 0.0))
+        q = [0.0, 0.0, math.sin(yaw / 2), math.cos(yaw / 2)]
+        self._set_pose(o["name"], x, y, o["height"] / 2, q)
+        with self._lock:
+            self._blocks[o["name"]] = {"x": x, "y": y, "z": o["height"] / 2, "q": q}
+        self.skills.detections = {}
+        return 200, {"ok": True, "message": f"put the {o['label']} at {x * 100:.0f}, {y * 100:.0f} cm"}
 
     def api_scene_pile(self, _body):
         """Make a little pile: two wooden blocks side by side, touching, and a third lying across them."""
@@ -1044,7 +1083,7 @@ class WebControlNode(Node):
 
     # ---- tasks: routines, voice commands, tidy up ------------------------------
     STEP_TYPES = {"look", "pick", "tray", "put_back", "place", "open", "grip", "move", "home", "wait", "tidy", "sort",
-                  "stack", "tower", "handover", "undo", "pour", "push", "draw"}
+                  "stack", "tower", "handover", "undo", "pour", "push", "draw", "learned_push", "calibrate"}
     # Sorting zones at the front of the table: colour -> y, two slots each (x)
     SORT_ZONES = {"red": -0.25, "green": -0.12, "blue": 0.01, "other": 0.14}
     SORT_SLOTS_X = (0.21, 0.13)  # 8 cm apart: room for the hand beside a can
@@ -1198,6 +1237,29 @@ class WebControlNode(Node):
                     r = sk.handover()
                     if not r.get("ok"):
                         raise RuntimeError(r.get("error"))
+                elif kind == "calibrate":
+                    d, label = self._find(st.get("target", "red block"))
+                    self._task_note(f"Calibrating the camera with the {label}")
+                    r = sk.calibrate_camera(d.id)
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
+                elif kind == "learned_push":
+                    d, label = self._find(st.get("target", "any"))
+                    name = next((o["name"] for o in self.scene if o["label"].lower() == label), None)
+                    if name is None:
+                        raise RuntimeError("the learned push needs the simulator's object positions")
+                    x = d.x + float(st["dx"]) if "dx" in st else float(st["x"])
+                    y = d.y + float(st["dy"]) if "dy" in st else float(st["y"])
+                    self._task_note(f"Pushing the {label} with the trained brain")
+
+                    def where(n=name):
+                        with self._lock:
+                            b = self._blocks[n]
+                        return b["x"], b["y"]
+                    r = sk.learned_push(d.id, x, y, where)
+                    self._last_push = r
+                    if not r.get("ok"):
+                        raise RuntimeError(r.get("error"))
                 elif kind == "draw":
                     pad = self._pad()
                     if pad is None:
@@ -1228,6 +1290,7 @@ class WebControlNode(Node):
                         x, y = float(st["x"]), float(st["y"])
                     self._task_note(f"Pushing the {label} to {x * 100:.0f}, {y * 100:.0f} cm")
                     r = sk.push(d.id, x, y)
+                    self._last_push = r
                     if not r.get("ok"):
                         raise RuntimeError(r.get("error"))
                 elif kind == "pour":
@@ -1549,6 +1612,8 @@ class WebControlNode(Node):
             self._log(kind, "bad", f"The {info.get('label', data['name'])} broke: squeezed too hard")
         elif kind == "handover":
             self._log(kind, "info", f"Holding out the {data.get('label') or 'object'}: pull it to take it")
+        elif kind == "calibrated":
+            self._log(kind, "ok", f"Camera calibrated: it was off by {data['mm'][0]:+.0f}, {data['mm'][1]:+.0f} mm; corrected from now on")
         elif kind == "drew":
             self._log(kind, "ok", "Finished drawing")
         elif kind == "pushed":
@@ -1765,8 +1830,10 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
         "/api/handover/pull": node.api_handover_pull, "/api/memory/forget": node.api_memory_forget,
         "/api/scene/add": node.api_scene_add, "/api/scene/remove": node.api_scene_remove,
         "/api/scene/shuffle": node.api_scene_shuffle, "/api/scene/pile": node.api_scene_pile,
+        "/api/scene/place": node.api_scene_place,
         "/api/scene/drawing": node.api_scene_drawing, "/api/ink/clear": node.api_ink_clear,
-        "/api/desk/scan": node.api_desk_scan, "/api/desk/copy": node.api_desk_copy, "/api/stats/clear": node.api_stats_clear,
+        "/api/desk/scan": node.api_desk_scan, "/api/desk/copy": node.api_desk_copy,
+        "/api/realism": node.api_realism, "/api/stats/clear": node.api_stats_clear,
     }
 
     class Handler(BaseHTTPRequestHandler):

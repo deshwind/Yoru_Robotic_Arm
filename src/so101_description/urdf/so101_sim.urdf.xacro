@@ -1,0 +1,38 @@
+<?xml version="1.0"?>
+<!--
+  The SO-101 on Yoru Arm's table, for Gazebo: the official model (so101.urdf)
+  plus ros2_control, so it's driven through the same topics a real one will be
+  (see so101_driver in arm_control):
+    /so101/arm_controller/joint_trajectory     the 5 arm joints
+    /so101/gripper_controller/commands         the jaw (radians)
+-->
+<robot name="so101" xmlns:xacro="http://www.ros.org/wiki/xacro">
+  <xacro:arg name="x" default="0.10"/>
+  <link name="world"/>
+  <!-- a plain table top to stand on (Yoru Arm's own table comes with the big arm) -->
+  <link name="table"><visual><origin xyz="0.2 0 -0.02"/><geometry><box size="1.0 1.1 0.04"/></geometry>
+    <material name="tabletop"><color rgba="0.75 0.7 0.62 1"/></material></visual></link>
+  <joint name="world_to_table" type="fixed"><parent link="world"/><child link="table"/><origin xyz="0 0 0.75"/></joint>
+  <joint name="table_to_base" type="fixed"><parent link="table"/><child link="base_link"/><origin xyz="$(arg x) 0 0"/></joint>
+
+  <xacro:include filename="$(find so101_description)/urdf/so101.urdf"/>
+
+  <ros2_control name="so101" type="system">
+    <hardware><plugin>gazebo_ros2_control/GazeboSystem</plugin></hardware>
+    <xacro:macro name="j" params="name">
+      <joint name="${name}">
+        <command_interface name="position"/>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+    <xacro:j name="shoulder_pan"/><xacro:j name="shoulder_lift"/><xacro:j name="elbow_flex"/>
+    <xacro:j name="wrist_flex"/><xacro:j name="wrist_roll"/><xacro:j name="gripper"/>
+  </ros2_control>
+  <gazebo>
+    <plugin filename="libgazebo_ros2_control.so" name="gazebo_ros2_control">
+      <ros><namespace>/so101</namespace></ros>
+      <parameters>$(find so101_description)/config/controllers.yaml</parameters>
+    </plugin>
+  </gazebo>
+</robot>

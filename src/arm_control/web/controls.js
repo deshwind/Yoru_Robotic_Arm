@@ -199,6 +199,11 @@
       if (!recbar.hidden) $("rectext").textContent = `Recording: ${s.recording} step(s) so far. Use the cards, voice, controller or teleop.`;
     }
     if ($("set-careful")) $("set-careful").checked = !!s.careful;
+    if (s.realism && document.activeElement !== $("set-realism")) {
+      $("set-realism").value = s.realism.level;
+      $("set-coping").checked = !!s.realism.coping;
+      $("set-coping").disabled = s.realism.level === "perfect";
+    }
   }
 
   // =========================================================== routines ====
@@ -503,6 +508,14 @@
   $("set-pad").onchange = () => { store.set("pad", $("set-pad").checked ? "1" : "0"); applySettings(); };
   $("set-speak").onchange = () => setSpeak($("set-speak").checked);
   $("set-sound").onchange = () => { store.set("sound", $("set-sound").checked ? "1" : "0"); if ($("set-sound").checked) sfx("placed"); };
+  const realism = async () => {
+    const r = await api.post("/api/realism", { level: $("set-realism").value, coping: $("set-coping").checked });
+    if (r.ok) toast("info", r.level === "perfect" ? "Realism off: a perfect world" :
+      `Realism: ${r.level} (camera off by ${r.camera_offset_mm.map((v) => Math.round(v)).join(", ")} mm, joints by up to ${Math.max(...r.joint_bias_deg.map(Math.abs)).toFixed(1)}°)`, 4500);
+    else toast("warn", r.message);
+  };
+  $("set-realism").onchange = realism;
+  $("set-coping").onchange = realism;
   $("set-forget").onclick = async () => {
     if (!confirm("Forget the grips and weights learned for every object? It will learn them again, starting gently.")) return;
     const r = await api.post("/api/memory/forget");

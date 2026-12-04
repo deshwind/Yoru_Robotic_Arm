@@ -31,6 +31,8 @@ def main():
         copy(f, os.path.join(OUT, "meshes", os.path.basename(f)))
     for f in glob.glob(os.path.join(ROOT, "docs", "learn", "*.md")):
         copy(f, os.path.join(OUT, "lessons", os.path.basename(f)))
+    for f in glob.glob(os.path.join(ROOT, "docs", "images", "*")):
+        copy(f, os.path.join(OUT, "images", os.path.basename(f)))
     open(os.path.join(OUT, ".nojekyll"), "w").close()  # serve files as they are
     n = sum(len(fs) for _, _, fs in os.walk(OUT))
     print(f"built _site/ ({n} files)")

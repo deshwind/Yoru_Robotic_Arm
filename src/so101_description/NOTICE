@@ -1,0 +1,12 @@
+SO-101 robot description
+
+The URDF (urdf/so101.urdf) and meshes (meshes/*.stl) come from The Robot
+Studio's SO-ARM100 project, https://github.com/TheRobotStudio/SO-ARM100
+(Simulation/SO101, "so101_new_calib"), licensed under the Apache License 2.0
+(see LICENSE).
+
+Changes made for Yoru Arm:
+  - mesh paths point at this package (package://so101_description/meshes/)
+  - the meshes were simplified (vertices merged on a 1.5 mm grid, about 10x
+    fewer triangles) to keep the repository and the website small
+  - the robot is renamed "so101"

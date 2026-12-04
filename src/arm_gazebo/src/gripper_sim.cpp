@@ -169,7 +169,10 @@ private:
     if (attached_) {
       bool opening = true;
       for (int f = 0; f < 2; ++f) opening &= fingers_[f]->Position(0) > grip_pos_[f] + release_distance_;
-      if (opening) {
+      // nothing touching it any more (neither finger, for 50 ms): it isn't held. This also frees
+      // an object that was teleported into open fingers (and locked with the fingers wide open)
+      untouched_steps_ = touched_by.count(attached_) ? 0 : untouched_steps_ + 1;
+      if (opening || untouched_steps_ > 50) {
         Detach();
         return;
       }
@@ -251,6 +254,7 @@ private:
     candidate_.reset();
     count_ = 0;
     slip_steps_ = 0;
+    untouched_steps_ = 0;
     PublishGrasped("");
   }
 
@@ -273,6 +277,7 @@ private:
   double squeeze_ = 0.0;
   double load_ = 0.0;
   int slip_steps_ = 0;
+  int untouched_steps_ = 0;
   double force_acc_[2] = {0.0, 0.0};
   int force_n_ = 0;
 

@@ -89,13 +89,22 @@ class ArmClient:
         self.planner = None  # planning.Planner: collision checking + paths round things
         self.world_update: Optional[Callable[[], None]] = None
         self.last_error = ""
-        self.last_path_points = 0  # waypoints of the last planned joint move (2 = straight there)
+        self.last_path_points = 0
+        self.joint_bias = [0.0] * len(JOINT_NAMES)  # calibration errors (realism.py): 0 = perfect  # waypoints of the last planned joint move (2 = straight there)
 
     # ------------------------------------------------------------- plumbing
+    def _publish(self, traj: JointTrajectory):
+        """Send a trajectory. With joint calibration errors (realism.py) the real joints get them added."""
+        if any(self.joint_bias):
+            for pt in traj.points:
+                pt.positions = [float(v + b) for v, b in zip(pt.positions, self.joint_bias)]
+        self._arm_pub.publish(traj)
+
     def _on_js(self, msg: JointState):
         pos = dict(zip(msg.name, msg.position))
         if all(n in pos for n in JOINT_NAMES):
-            self.q = [pos[n] for n in JOINT_NAMES]
+            # what the robot believes: the encoders' zero marks are off by joint_bias (realism.py)
+            self.q = [pos[n] - b for n, b in zip(JOINT_NAMES, self.joint_bias)]
         if GRIPPER_JOINTS[0] in pos:
             self.finger = pos[GRIPPER_JOINTS[0]]
 
@@ -109,7 +118,7 @@ class ArmClient:
         """Stop: hold the current pose and make the running motion raise Cancelled."""
         self._cancelled = True
         if self.q is not None:
-            self._arm_pub.publish(single_point_trajectory(self.q, 0.2))
+            self._publish(single_point_trajectory(self.q, 0.2))
 
     def reset_cancel(self):
         self._cancelled = False
@@ -158,7 +167,7 @@ class ArmClient:
             self.last_path_points = len(path)
         if path is None or len(path) <= 2:
             seconds = seconds or travel_time(self.q, q, self.max_speed, min_time=0.5)
-            self._arm_pub.publish(single_point_trajectory(q, seconds))
+            self._publish(single_point_trajectory(q, seconds))
         else:
             seconds = self._send_path(path)
         if wait:
@@ -176,7 +185,7 @@ class ArmClient:
             pt.positions = [float(v) for v in b]
             pt.time_from_start = to_duration(t)
             traj.points.append(pt)
-        self._arm_pub.publish(traj)
+        self._publish(traj)
         return t
 
     def home(self, seconds: Optional[float] = None):
@@ -234,7 +243,7 @@ class ArmClient:
                 self.last_error = f"the straight path would hit the {hit}"
                 self.node.get_logger().warn(self.last_error)
                 return IKResult(False, None, self.last_error)
-        self._arm_pub.publish(traj)
+        self._publish(traj)
         if wait:
             self._wait_for(q, seconds)
         return res
@@ -279,7 +288,7 @@ class ArmClient:
                 if hit and hit != "joint limits":
                     self.last_error = f"the path would hit the {hit}"
                     return IKResult(False, None, self.last_error)
-        self._arm_pub.publish(traj)
+        self._publish(traj)
         if wait:
             self._wait_for(q, t)
         return IKResult(True, q, "ok")
