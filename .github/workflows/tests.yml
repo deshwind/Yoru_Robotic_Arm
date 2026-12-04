@@ -26,7 +26,8 @@ jobs:
           apt-get install -y --no-install-recommends \
             python3-colcon-common-extensions python3-pytest \
             python3-numpy python3-opencv python3-pil python3-serial \
-            ros-humble-xacro ros-humble-gazebo-msgs ros-humble-controller-manager-msgs
+            ros-humble-xacro ros-humble-gazebo-msgs ros-humble-controller-manager-msgs \
+            nodejs  # for checking web/kin.js against the Python kinematics
 
       - name: Build
         run: |
