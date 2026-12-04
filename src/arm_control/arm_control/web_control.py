@@ -196,6 +196,7 @@ class WebControlNode(Node):
         super().__init__("web_control")
         self.declare_parameter("host", "0.0.0.0")
         self.declare_parameter("port", 8080)
+        self.declare_parameter("https_port", 8443)  # 0 = no https server
         self.declare_parameter("max_speed", 1.2)  # rad/s, fastest any joint may move
         self.scene = load_scene()
         # the starting objects: reset brings exactly these back (scene editor)
@@ -765,6 +766,30 @@ class WebControlNode(Node):
                 r = scene_objects.footprint(scene_objects.KINDS[kind]) if kind in scene_objects.KINDS else 0.04
                 out.append((b["x"], b["y"], r))
         return out
+
+    def api_phone(self):
+        """How to open the phone controller: addresses, a QR code, and the one-time Windows setup."""
+        ip = lan_ip()
+        port, sport = self.get_parameter("port").value, self.get_parameter("https_port").value
+        url = f"https://{ip}:{sport}/phone.html" if ip and sport else (f"http://{ip}:{port}/phone.html" if ip else None)
+        qr = None
+        if url:
+            try:
+                import qrcode
+
+                buf = io.BytesIO()
+                qrcode.make(url, box_size=6, border=2).save(buf)
+                qr = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+            except ImportError:
+                pass  # optional (pip install qrcode): the address is shown anyway
+        wsl = "microsoft" in open("/proc/version").read().lower() if os.path.exists("/proc/version") else False
+        ports = [p for p in (port, sport) if p]
+        setup = None
+        if wsl:
+            setup = "\n".join(["$ip = (wsl hostname -I).Split(\" \")[0]"] + [
+                f"netsh interface portproxy add v4tov4 listenport={p} listenaddress=0.0.0.0 connectport={p} connectaddress=$ip"
+                for p in ports] + [f'New-NetFirewallRule -DisplayName "Yoru Arm" -Direction Inbound -LocalPort {",".join(map(str, ports))} -Protocol TCP -Action Allow'])
+        return 200, {"url": url, "http_url": f"http://{ip}:{port}/phone.html" if ip else None, "qr": qr, "setup": setup}
 
     def api_stats(self):
         return 200, self.stats.summary({k: dict(v) for k, v in self.skills.memory.items()})
@@ -1647,7 +1672,7 @@ class WebControlNode(Node):
 def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
     routes_get = {"/api/state": node.api_state, "/api/topics": node.api_topics, "/api/robot": node.api_robot,
                   "/api/scene": node.api_scene, "/api/scene/kinds": node.api_scene_kinds,
-                  "/api/stats": node.api_stats, "/api/ink": node.api_ink}
+                  "/api/stats": node.api_stats, "/api/ink": node.api_ink, "/api/phone": node.api_phone}
     images = {"/api/camera.jpg": node.camera_jpeg, "/api/camera/annotated.jpg": node.annotated_jpeg}
     routes_post = {
         "/api/pose": node.api_pose, "/api/joints": node.api_joints, "/api/stop": node.api_stop,
@@ -1750,6 +1775,49 @@ def make_handler(node: WebControlNode, web_root: str, mesh_root: str):
     return Handler
 
 
+TLS_DIR = os.path.expanduser("~/.config/yoru_arm/tls")
+
+
+def tls_context():
+    """A self-made certificate for the https server (phones warn about it once)."""
+    import ssl
+
+    cert, key = os.path.join(TLS_DIR, "cert.pem"), os.path.join(TLS_DIR, "key.pem")
+    if not (os.path.exists(cert) and os.path.exists(key)):
+        os.makedirs(TLS_DIR, exist_ok=True)
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+                        "-subj", "/CN=Yoru Arm", "-keyout", key, "-out", cert], check=True, capture_output=True)
+        os.chmod(key, 0o600)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(cert, key)
+    return ctx
+
+
+def lan_ip():
+    """This computer's address on the Wi-Fi (the Windows side when running in WSL), or None."""
+    try:  # WSL: ask Windows
+        out = subprocess.run(["ipconfig.exe"], capture_output=True, text=True, timeout=5).stdout
+        block = None
+        for line in out.splitlines():
+            if line and not line.startswith(" "):
+                block = line
+            elif block and ("Wi-Fi" in block or "Wireless" in block or "Ethernet adapter Ethernet" in block) \
+                    and "IPv4" in line and "vEthernet" not in block:
+                ip = line.split(":")[-1].strip()
+                if not ip.startswith("169.254"):
+                    return ip
+    except (OSError, subprocess.SubprocessError):
+        pass
+    import socket
+
+    try:  # plain Linux: the address used to reach the outside world
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("192.168.1.1", 80))
+            return sk.getsockname()[0]
+    except OSError:
+        return None
+
+
 def main():
     rclpy.init()
     node = WebControlNode()
@@ -1761,6 +1829,19 @@ def main():
     server.daemon_threads = True
     threading.Thread(target=server.serve_forever, daemon=True).start()
     node.get_logger().info(f"Yoru Arm on http://localhost:{port}")
+    # The same app over https: phones only let secure pages read their tilt sensors
+    https_port = node.get_parameter("https_port").value
+    secure = None
+    if https_port:
+        try:
+            secure = ThreadingHTTPServer((host, https_port), make_handler(node, web_root, mesh_root))
+            secure.daemon_threads = True
+            secure.socket = tls_context().wrap_socket(secure.socket, server_side=True)
+            threading.Thread(target=secure.serve_forever, daemon=True).start()
+            node.get_logger().info(f"... and https://localhost:{https_port} (for phones)")
+        except (OSError, subprocess.SubprocessError) as e:
+            node.get_logger().warn(f"no https server: {e}")
+            secure = None
     executor = MultiThreadedExecutor(num_threads=3)
     executor.add_node(node)
     try:
@@ -1771,6 +1852,8 @@ def main():
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         node._stop_demo()
         server.shutdown()
+        if secure:
+            secure.shutdown()
         executor.shutdown()
         node.destroy_node()
         rclpy.try_shutdown()

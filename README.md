@@ -179,17 +179,33 @@ Publish, Topics. Panels resize by dragging the gaps. Keyboard (Pro only): `W/S` 
 
 ### Using it from a phone or tablet
 
-The page rearranges itself for small screens. WSL2 runs behind Windows' network, so
-Windows has to forward the port once (PowerShell **as administrator**):
+The whole page rearranges itself for small screens, and there's a dedicated
+**phone controller** (`/phone.html`): a joystick, tilt-to-steer (the phone's
+motion sensors), up/down and twist, grip, Home, Tidy up and a big STOP.
+The 📱 button in the top bar shows a QR code to open it.
+
+Tilt needs the https address (port 8443, with a certificate the app makes for
+itself: the phone warns once, choose Advanced → continue). WSL2 runs behind
+Windows' network, so Windows has to let the phone in once (PowerShell **as
+administrator**; the 📱 popover shows these with your addresses filled in):
 
 ```powershell
 $ip = (wsl hostname -I).Split(" ")[0]
 netsh interface portproxy add v4tov4 listenport=8080 listenaddress=0.0.0.0 connectport=8080 connectaddress=$ip
-New-NetFirewallRule -DisplayName "Yoru Arm" -Direction Inbound -LocalPort 8080 -Protocol TCP -Action Allow
+netsh interface portproxy add v4tov4 listenport=8443 listenaddress=0.0.0.0 connectport=8443 connectaddress=$ip
+New-NetFirewallRule -DisplayName "Yoru Arm" -Direction Inbound -LocalPort 8080,8443 -Protocol TCP -Action Allow
 ```
 
-Then open `http://<your PC's Wi-Fi IP>:8080` on the phone (same Wi-Fi). The WSL IP can
-change after a reboot; run the first two lines again if it stops working.
+The WSL IP can change after a reboot; run the first three lines again if it
+stops working. The QR code needs `pip install qrcode` (otherwise the address
+is shown as text).
+
+### Hand control (webcam)
+
+The ✋ button: move your hand in front of the webcam and the arm copies it
+(closer to the camera = further forward), twist to turn the gripper, pinch
+to grip. Hand tracking (Google MediaPipe) runs in the browser; the picture
+never leaves the computer. Also in the online demo.
 
 ### Real hardware
 

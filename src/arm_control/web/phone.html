@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Yoru Arm · phone controller</title>
+<style>
+  :root { --app: #0f0f13; --panel: #17171d; --line: #2a2a34; --sunk: #1b1b22; --text: #e2e2e6; --muted: #8c8c99;
+          --accent: #9b87f5; --accent-2: #7c66e8; --ok: #4fd1a5; --bad: #f2667a; color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; background: var(--app); color: var(--text); font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; touch-action: none; user-select: none; }
+  main { max-width: 480px; margin: 0 auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; min-height: 100vh; }
+  header { display: flex; align-items: center; gap: 8px; } header b { font-size: 17px; } header .sp { flex: 1; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--bad); } .dot.on { background: var(--ok); }
+  #stop { width: 100%; padding: 18px; font-size: 20px; font-weight: 800; letter-spacing: 1px; border: 0; border-radius: 14px; background: #d0344c; color: #fff; }
+  #stop.latched { background: #f6c453; color: #111; }
+  .pad { position: relative; width: min(78vw, 300px); aspect-ratio: 1; margin: 0 auto; border-radius: 50%; background: var(--panel); border: 2px solid var(--line); }
+  .pad .knob { position: absolute; width: 34%; aspect-ratio: 1; left: 33%; top: 33%; border-radius: 50%; background: var(--accent-2); box-shadow: 0 6px 20px #0008; }
+  .pad .lbl { position: absolute; color: var(--muted); font-size: 12px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } .row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .btn { padding: 14px 8px; font: inherit; font-weight: 600; border-radius: 12px; border: 1px solid var(--line); background: var(--sunk); color: var(--text); }
+  .btn.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+  .btn.on { border-color: var(--accent); background: #9b87f526; }
+  .btn:active { transform: scale(.97); }
+  #msg { min-height: 20px; color: var(--muted); font-size: 13.5px; text-align: center; }
+  #msg.bad { color: var(--bad); }
+  .hint { color: var(--muted); font-size: 12px; text-align: center; line-height: 1.4; }
+</style>
+</head>
+<body>
+<main>
+  <header><b>Yoru Arm</b><span class="sub" style="color:var(--muted)">phone controller</span><span class="sp"></span><span class="dot" id="dot" title="connection"></span></header>
+  <button id="stop">STOP</button>
+  <div id="msg">Drag the circle to move the hand</div>
+  <div class="pad" id="pad"><span class="lbl" style="top:6px;left:50%;transform:translateX(-50%)">forward</span><span class="lbl" style="bottom:6px;left:50%;transform:translateX(-50%)">back</span>
+    <span class="lbl" style="left:8px;top:50%;transform:translateY(-50%)">left</span><span class="lbl" style="right:8px;top:50%;transform:translateY(-50%)">right</span><div class="knob" id="knob"></div></div>
+  <div class="row"><button class="btn" data-hold="z+1">&#9650; Up</button><button class="btn" data-hold="z-1">&#9660; Down</button></div>
+  <div class="row"><button class="btn" data-hold="yaw+1">&#10226; Twist</button><button class="btn" data-hold="yaw-1">Twist &#10227;</button></div>
+  <div class="row"><button class="btn primary" id="grip">Grip</button><button class="btn" id="open">Open hand</button></div>
+  <button class="btn" id="tilt">&#128241; Tilt to steer</button>
+  <div class="row"><button class="btn" id="home">Home</button><button class="btn" id="tidy">Tidy up</button></div>
+  <div class="hint">Tilt mode: hold the phone flat, then tip it the way you want the hand to go.<br>STOP locks the arm; press it again to release.</div>
+</main>
+<script src="common.js"></script>
+<script>
+(function () {
+  "use strict";
+  const { api } = Arm;
+  const $ = (id) => document.getElementById(id);
+  let state = null, target = null, lastInput = 0, tilt = null, tiltZero = null;
+  const v = { x: 0, y: 0, z: 0, yaw: 0 }; // what the controls ask for, -1..1
+  const SPEED = { x: 0.12, y: 0.12, z: 0.08, yaw: 60 }; // m/s, m/s, m/s, deg/s at full stick
+  let holdMsg = 0; // a warning stays up for a moment before position updates replace it
+  const msg = (t, bad) => {
+    if (!bad && performance.now() < holdMsg) return;
+    if (bad) holdMsg = performance.now() + 1500;
+    $("msg").textContent = t; $("msg").className = bad ? "bad" : "";
+  };
+  let lastOk = null; // the last target the arm accepted: refused moves fall back to it (so it never runs away)
+  const send = Arm.streamer(api.pose, 90, (r, sent) => {
+    if (r && r.ok) lastOk = sent;
+    else { msg((r && r.message) || "can't go there", true); if (lastOk && target) Object.assign(target, lastOk); }
+  });
+
+  // ---- connection and state
+  (async function poll() {
+    for (;;) {
+      try { state = await api.state(); $("dot").classList.toggle("on", !!state.connected); }
+      catch (e) { state = null; $("dot").classList.remove("on"); }
+      $("stop").textContent = state && state.estop ? "STOPPED · tap to release" : "STOP";
+      $("stop").classList.toggle("latched", !!(state && state.estop));
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  })();
+
+  // ---- joystick
+  const pad = $("pad"), knob = $("knob");
+  let padId = null;
+  function padMove(e) {
+    const r = pad.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = (e.clientX - cx) / (r.width / 2), dy = (e.clientY - cy) / (r.height / 2);
+    const m = Math.hypot(dx, dy);
+    if (m > 1) { dx /= m; dy /= m; }
+    knob.style.left = `${33 + dx * 33}%`; knob.style.top = `${33 + dy * 33}%`;
+    const dead = (a) => (Math.abs(a) < 0.12 ? 0 : a);
+    v.x = dead(-dy); v.y = dead(-dx); // up the screen = forward, left = left
+  }
+  pad.addEventListener("pointerdown", (e) => { padId = e.pointerId; pad.setPointerCapture(e.pointerId); padMove(e); });
+  pad.addEventListener("pointermove", (e) => { if (e.pointerId === padId) padMove(e); });
+  const padUp = () => { padId = null; v.x = v.y = 0; knob.style.left = knob.style.top = "33%"; };
+  pad.addEventListener("pointerup", padUp); pad.addEventListener("pointercancel", padUp);
+
+  // ---- hold buttons (up / down / twist)
+  for (const b of document.querySelectorAll("[data-hold]")) {
+    const [k, sgn] = [b.dataset.hold.replace(/[+-]1$/, ""), b.dataset.hold.endsWith("+1") ? 1 : -1];
+    b.addEventListener("pointerdown", () => (v[k] = sgn));
+    for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => (v[k] = 0));
+  }
+
+  // ---- tilt (the phone's motion sensors: only on https pages)
+  $("tilt").onclick = async () => {
+    if (tilt) { window.removeEventListener("deviceorientation", tilt); tilt = null; v.x = v.y = 0; $("tilt").classList.remove("on"); msg("Tilt off"); return; }
+    if (!window.isSecureContext) { msg("Tilt needs the https address (the QR code in the app)", true); return; }
+    if (typeof DeviceOrientationEvent !== "undefined" && DeviceOrientationEvent.requestPermission) {
+      const p = await DeviceOrientationEvent.requestPermission().catch(() => "denied"); // iPhone asks first
+      if (p !== "granted") { msg("Motion sensors not allowed", true); return; }
+    }
+    tiltZero = null;
+    tilt = (e) => {
+      if (e.beta === null) return;
+      if (!tiltZero) tiltZero = { b: e.beta, g: e.gamma };
+      const f = (deg) => { const a = Math.max(-1, Math.min(1, deg / 25)); return Math.abs(a) < 0.15 ? 0 : a; };
+      v.x = f(-(e.beta - tiltZero.b)); v.y = f(-(e.gamma - tiltZero.g)); // tip away = forward, tip left = left
+    };
+    window.addEventListener("deviceorientation", tilt);
+    $("tilt").classList.add("on");
+    msg("Tilt on: tip the phone the way the hand should go");
+  };
+
+  // ---- the control loop: the controls set speeds, the target moves, the arm follows
+  let lastT = performance.now();
+  setInterval(() => {
+    const now = performance.now(), dt = Math.min(0.2, (now - lastT) / 1000);
+    lastT = now;
+    const moving = v.x || v.y || v.z || v.yaw;
+    if (!state || !state.pose || state.estop || (state.task && state.task.running)) { target = null; return; }
+    if (!moving) { if (now - lastInput > 1500) target = null; return; } // idle: let other controls drive
+    lastInput = now;
+    if (!target) target = { x: state.pose.x, y: state.pose.y, z: state.pose.z, yaw: state.pose.yaw };
+    target.x = Math.max(0.15, Math.min(0.55, target.x + v.x * SPEED.x * dt));
+    target.y = Math.max(-0.4, Math.min(0.4, target.y + v.y * SPEED.y * dt));
+    target.z = Math.max(0.03, Math.min(0.4, target.z + v.z * SPEED.z * dt));
+    target.yaw = Math.max(-170, Math.min(170, target.yaw + v.yaw * SPEED.yaw * dt));
+    send({ x: target.x, y: target.y, z: target.z, roll: 0, pitch: 0, yaw: target.yaw, speed: 1.5 });
+    msg(`hand at ${(target.x * 100).toFixed(0)}, ${(target.y * 100).toFixed(0)}, ${(target.z * 100).toFixed(0)} cm`);
+  }, 66);
+
+  // ---- buttons
+  $("grip").onclick = () => api.gripper({ action: "grip", force_n: 3 });
+  $("open").onclick = () => api.gripper({ action: "open" });
+  $("home").onclick = () => api.home();
+  $("tidy").onclick = () => api.post("/api/task", { name: "Tidy up", steps: [{ do: "tidy" }] }).then((r) => msg(r.message, !r.ok));
+  $("stop").onclick = async () => {
+    if (state && state.estop) {
+      if (confirm("Is the area around the arm clear? Release the emergency stop?")) await api.estopRelease();
+    } else await api.stop();
+  };
+})();
+</script>
+</body>
+</html>

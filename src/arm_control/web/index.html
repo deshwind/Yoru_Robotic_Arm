@@ -257,6 +257,10 @@
   .pop .x { position: absolute; top: 6px; right: 6px; }
   /* modal */
   .modal { position: fixed; inset: 0; z-index: 80; background: #000a; display: grid; place-items: center; }
+  .phonepop { width: 340px; }
+  .phonepop img { width: 180px; height: 180px; image-rendering: pixelated; align-self: center; border-radius: 8px; background: #fff; padding: 6px; }
+  .phonepop code, .phonepop pre { font-size: 11px; }
+  .phonepop pre { background: var(--sunk); border: 1px solid var(--line); border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-all; margin: 0; }
   .handpanel { position: fixed; left: 14px; bottom: 14px; z-index: 72; width: 280px; background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
   .hphead { display: flex; align-items: center; } .hphead .sp { flex: 1; }
   .hpview { position: relative; border-radius: 8px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
@@ -365,6 +369,7 @@
   <span class="ibtn" title="Game controller" id="padind" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8h12a4 4 0 0 1 3.9 4.8l-.8 4A2.5 2.5 0 0 1 16.5 18l-2.2-2.5H9.7L7.5 18a2.5 2.5 0 0 1-4.6-1.2l-.8-4A4 4 0 0 1 6 8z"/><path d="M7 11v3M5.5 12.5h3M16 11.5h.01M18 13.5h.01"/></svg></span>
   <button class="ibtn" title="Spoken feedback" id="speakbtn" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></svg></button>
   <a class="ibtn" title="Learn how it works: lessons, quizzes and challenges" href="learn.html" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 21V5M8 7h7"/></svg></a>
+  <button class="ibtn" title="Use your phone as a controller" id="phonebtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/></svg></button>
   <button class="ibtn" title="Hand control: move your hand in front of the webcam and the arm copies it" id="handbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V5.5a1.5 1.5 0 0 1 3 0V13M8 13v-1.5a1.5 1.5 0 0 0-3 0V14a7 7 0 0 0 7 7h1a6 6 0 0 0 6-6v-4.5a1.5 1.5 0 0 0-3 0"/></svg></button>
   <button class="ibtn" title="Stats: what the arm has done" id="statsbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg></button>
   <button class="ibtn" title="History: what the arm did" id="histbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="badge" id="histbadge" hidden>0</span></button>
@@ -556,6 +561,7 @@
 </div>
 <div class="pop" id="pop" hidden role="dialog" aria-label="Object actions"></div>
 <div class="pop scenepop" id="scenepop" hidden role="dialog" aria-label="Objects on the table"></div>
+<div class="pop phonepop" id="phonepop" hidden role="dialog" aria-label="Phone controller"></div>
 <div class="handpanel" id="handpanel" hidden role="dialog" aria-label="Hand control">
   <div class="hphead"><b>&#9995; Hand control</b><span class="sp"></span><button class="ibtn" id="handclose" title="Stop hand control"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div class="hpview"><video id="handvideo" playsinline muted></video><canvas id="handoverlay"></canvas></div>
@@ -588,6 +594,34 @@
 <script src="stats.js" defer></script>
 <script src="hand.js" defer></script>
 <script>
+// ================================================== phone controller ====
+window.addEventListener("DOMContentLoaded", () => {
+  $("phonebtn").onclick = async (e) => {
+    e.stopPropagation();
+    const p = $("phonepop");
+    if (!p.hidden) { p.hidden = true; return; }
+    const info = await api.get("/api/phone").catch(() => null);
+    p.innerHTML = "";
+    const add = (html) => { const d = document.createElement("div"); d.innerHTML = html; p.appendChild(d); return d; };
+    add("<b>Use your phone as a controller</b>");
+    if (!info || !info.url) { add("I couldn't find this computer's Wi-Fi address."); p.hidden = false; return; }
+    if (info.qr) { const img = document.createElement("img"); img.src = info.qr; img.alt = "QR code for the phone controller"; p.appendChild(img); }
+    add(`<span style="font-size:12.5px">Scan it with the phone's camera (same Wi-Fi), or open:<br><code></code></span>`).querySelector("code").textContent = info.url;
+    add('<span style="font-size:12px;color:var(--muted)">The phone will warn that the connection isn\'t private: that\'s this app\'s own certificate. Choose <b>Advanced → continue</b>. (https is needed for tilt-to-steer.)</span>');
+    if (info.setup) {
+      add('<span style="font-size:12px;color:var(--muted)"><b>First time only</b>: Windows has to let the phone in. Run this in PowerShell <b>as administrator</b> (again after a restart if it stops working):</span>');
+      const pre = document.createElement("pre"); pre.textContent = info.setup; p.appendChild(pre);
+      const copy = document.createElement("button"); copy.className = "btn"; copy.textContent = "Copy the commands";
+      copy.onclick = () => navigator.clipboard.writeText(info.setup).then(() => toast("ok", "Copied", 1500));
+      p.appendChild(copy);
+    }
+    p.hidden = false;
+    const r = $("phonebtn").getBoundingClientRect();
+    p.style.left = Math.max(10, Math.min(window.innerWidth - 360, r.left - 150)) + "px";
+    p.style.top = r.bottom + 8 + "px";
+  };
+  document.addEventListener("pointerdown", (e) => { if (!$("phonepop").hidden && !e.target.closest("#phonepop, #phonebtn")) $("phonepop").hidden = true; });
+});
 // ===================================================== hand control ====
 window.addEventListener("DOMContentLoaded", () => {
   let on = false, gripped = false;

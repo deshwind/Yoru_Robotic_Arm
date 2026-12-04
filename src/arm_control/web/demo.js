@@ -312,6 +312,28 @@
       refreshButtons();
     };
     $("t-close").onclick = grab;
+    // tilt to steer (phones): tip the phone, the hand moves that way
+    let tiltOn = null, tiltZero = null;
+    const tv = { x: 0, y: 0 };
+    $("b-tilt").hidden = !("ontouchstart" in window) || typeof DeviceOrientationEvent === "undefined";
+    $("b-tilt").onclick = async () => {
+      if (tiltOn) { window.removeEventListener("deviceorientation", tiltOn); tiltOn = null; tv.x = tv.y = 0; $("b-tilt").textContent = "📱 Tilt to steer"; return; }
+      if (DeviceOrientationEvent.requestPermission && (await DeviceOrientationEvent.requestPermission().catch(() => "denied")) !== "granted") return toast("Motion sensors not allowed");
+      tiltZero = null;
+      tiltOn = (e) => {
+        if (e.beta === null) return;
+        if (!tiltZero) tiltZero = { b: e.beta, g: e.gamma };
+        const f = (deg) => { const a = Math.max(-1, Math.min(1, deg / 25)); return Math.abs(a) < 0.15 ? 0 : a; };
+        tv.x = f(-(e.beta - tiltZero.b)); tv.y = f(-(e.gamma - tiltZero.g));
+      };
+      window.addEventListener("deviceorientation", tiltOn);
+      $("b-tilt").textContent = "Stop tilt (hold the phone flat to stay still)";
+    };
+    setInterval(() => {
+      if (!tiltOn || busy || (!tv.x && !tv.y)) return;
+      const p = toolPose(), r = Kin.solve(p.x + tv.x * 0.12 / 15, p.y + tv.y * 0.12 / 15, p.z, 0, 0, p.yaw, q);
+      if (r.ok) { q = r.q; followHand(); render(); }
+    }, 66);
     // hand control (webcam): the arm follows your hand, pinch to grip
     let handOn = false;
     const handStatus = (t) => ($("handstatus").textContent = t);
