@@ -217,6 +217,22 @@ The ✋ button: move your hand in front of the webcam and the arm copies it
 to grip. Hand tracking (Google MediaPipe) runs in the browser; the picture
 never leaves the computer. Also in the online demo.
 
+### Show-off mode
+
+The camera button in the 3D view's corner (also in the online demo) makes
+the 3D view fill the screen, with soft shadows and studio lighting, and
+slowly orbits the camera round the arm: handy for recording videos.
+
+### A pushing brain it learned itself
+
+Besides the hand-written push, the arm can push with a small neural network
+it trained itself in a fast 2D practice world: by evolution, or by
+reinforcement learning (PPO). Practising in randomized worlds (different
+friction, fist sizes, delays…) took it from 1 in 5 pushes on the goal in
+Gazebo to 4 in 5. PPO needed about 10 times fewer practice pushes than
+evolution. The whole story, with the numbers, is in
+[lesson 11](docs/learn/11-learning.md).
+
 ### A real arm for later: SO-101
 
 No hardware yet? [docs/so101.md](docs/so101.md): the affordable open-source

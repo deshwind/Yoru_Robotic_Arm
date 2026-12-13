@@ -1256,7 +1256,7 @@ class WebControlNode(Node):
                         with self._lock:
                             b = self._blocks[n]
                         return b["x"], b["y"]
-                    r = sk.learned_push(d.id, x, y, where)
+                    r = sk.learned_push(d.id, x, y, where, brain=st.get("brain", "ppo"))
                     self._last_push = r
                     if not r.get("ok"):
                         raise RuntimeError(r.get("error"))

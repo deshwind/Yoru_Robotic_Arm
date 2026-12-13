@@ -836,15 +836,17 @@ class RobotSkills:
             self.notify("drew", {"strokes": len(strokes)})
             return {"ok": True, "strokes": len(strokes)}
 
-    def learned_push(self, object_id: int, x: float, y: float, block_xy, max_steps: int = 160) -> dict:
+    def learned_push(self, object_id: int, x: float, y: float, block_xy, max_steps: int = 160, brain: str = "ppo") -> dict:
         """
         Push with the brain trained in the practice world (learning/train.py):
         about 10 times a second it gets the same 6 numbers it practised with
         (block - hand, goal - block, hand speed) and says which way to move the
         closed hand. block_xy() -> where the block really is now (the
         simulator's exact positions here; a real robot would use its camera).
+        brain: "ppo" (reinforcement learning, randomized practice), "evolution"
+        or "evolution_random" (learning/train.py, without / with randomization).
         """
-        from arm_control.learning.train import load, policy
+        from arm_control.learning.train import BRAINS, load, policy
         from arm_control.learning import push_env as E
 
         with self.lock:
@@ -854,7 +856,9 @@ class RobotSkills:
                 return {"ok": False, "error": f"no object #{object_id}; look first"}
             if self.held:
                 return {"ok": False, "error": "put down what I'm holding first"}
-            brain = policy(load())
+            if brain not in BRAINS:
+                return {"ok": False, "error": f"no brain called {brain!r}; try one of {', '.join(BRAINS)}"}
+            brain = policy(load(BRAINS[brain]))
             bx, by = block_xy()
             ux, uy = x - bx, y - by
             dist0 = math.hypot(ux, uy)

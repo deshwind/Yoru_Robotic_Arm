@@ -4,7 +4,7 @@ The trained brain vs the hand-written push, in the real simulator (Gazebo):
 same block, same goals. The brain learned in a simple practice world; this
 shows how much of it carries over (the "sim-to-real gap", here sim-to-sim).
 
-    python3 scripts/push_trials.py [N]        (Yoru Arm must be running)
+    python3 scripts/push_trials.py [N] [push,evolution,evolution_random,ppo]   (Yoru Arm must be running)
 """
 import json
 import math
@@ -45,18 +45,20 @@ def main():
     for name in ("egg", "glass", "sponge", "can", "green_block", "blue_block"):  # a clear table
         call("/api/scene/remove", {"name": name})
     summary = {}
-    for method in ("push", "learned_push"):
+    methods = sys.argv[2].split(",") if len(sys.argv) > 2 else ["push", "evolution", "evolution_random", "ppo"]
+    for method in methods:
         errs = []
         for gx, gy in goals:
             call("/api/scene/place", {"name": "red_block", "x": START[0], "y": START[1]})
             time.sleep(1.5)
-            call("/api/task", {"name": method, "steps": [{"do": method, "target": "red block", "x": gx, "y": gy}]})
+            step = {"do": "push"} if method == "push" else {"do": "learned_push", "brain": method}
+            call("/api/task", {"name": method, "steps": [dict(step, target="red block", x=gx, y=gy)]})
             wait_task()
             b = red_block()
             errs.append(math.hypot(b["x"] - gx, b["y"] - gy) * 1000)
         ok = sum(e < 15 for e in errs)
         summary[method] = {"on_goal": ok, "of": n, "mean_mm": round(sum(errs) / n, 1), "errors_mm": [round(e) for e in errs]}
-        print(f"{method:13s} on the goal (within 15 mm) {ok}/{n}, average {summary[method]['mean_mm']} mm off: {summary[method]['errors_mm']}", flush=True)
+        print(f"{method:17s} on the goal (within 15 mm) {ok}/{n}, average {summary[method]['mean_mm']} mm off: {summary[method]['errors_mm']}", flush=True)
     call("/api/reset_blocks", {})
     print(json.dumps(summary))
 
