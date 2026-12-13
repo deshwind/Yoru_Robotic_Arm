@@ -10,6 +10,8 @@
           --accent: #9b87f5; --accent-2: #7c66e8; --bad: #f2667a; color-scheme: dark; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  body.showoff #view { position: fixed; inset: 0; z-index: 50; border-radius: 0; }
+  body.showoff #pose, body.showoff #hint { display: none; }
   html, body { margin: 0; height: 100%; background: var(--app); color: var(--text); font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   header b { font-size: 17px; }
@@ -60,7 +62,7 @@
 </header>
 <main>
   <section class="panel" id="view"><canvas id="c3d" aria-label="3D view of the robot arm"></canvas>
-    <div id="pose"></div><div id="hint">drag an object to move it · drag empty space to turn · scroll to zoom</div>
+    <div id="pose"></div><button class="btn" id="b-cinema" title="Full screen, slow cinematic orbit" style="position:absolute;left:12px;bottom:12px">&#127916; Show-off mode</button><div id="hint">drag an object to move it · drag empty space to turn · scroll to zoom</div>
     <div id="loading">loading the robot…</div></section>
   <section class="panel side">
     <div class="bar" id="taskbar" hidden><span class="t" id="tasktext"></span><button class="btn" id="taskstop">Stop</button></div>

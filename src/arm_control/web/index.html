@@ -268,6 +268,10 @@
   @media (max-width: 860px) { .deskcols { grid-template-columns: 1fr; } }
   .selrow { display: flex; gap: 10px; align-items: flex-start; } .selrow > span { flex: 1; } .selrow small { display: block; color: var(--muted); font-size: 11.5px; }
   .selrow select { background: var(--input); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  body.showoff #view { position: fixed; inset: 0; z-index: 90; border-radius: 0; border: 0; }
+  body.showoff #view .ph, body.showoff #view .overlay, body.showoff #view .hint3d, body.showoff #view .quick { display: none !important; }
+  #showoffexit { position: fixed; right: 18px; top: 14px; z-index: 95; opacity: .35; }
+  #showoffexit:hover { opacity: 1; }
   .handpanel { position: fixed; left: 14px; bottom: 14px; z-index: 72; width: 280px; background: var(--panel); border: 1px solid var(--accent); border-radius: 12px; box-shadow: var(--shadow); padding: 10px; display: flex; flex-direction: column; gap: 6px; }
   .hphead { display: flex; align-items: center; } .hphead .sp { flex: 1; }
   .hpview { position: relative; border-radius: 8px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
@@ -412,6 +416,7 @@
   <div class="grid" id="grid">
     <section class="panel" id="view">
       <div class="ph"><span class="title">3D view</span><span class="topic pro-only">/robot_description + /joint_states</span><span class="sp"></span>
+        <button class="ibtn" title="Show-off mode: the 3D view full screen with a slow cinematic orbit (for recording videos)" id="showoffbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="13" height="10" rx="2"/><path d="M16 11l5-3v8l-5-3"/></svg></button>
         <button class="ibtn" title="Reset the view" id="resetview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button></div>
       <div class="pb"><canvas id="c3d" aria-label="3D view of the arm. Click an object to act on it."></canvas>
         <div class="overlay" id="poseov">loading robot...</div>
@@ -785,6 +790,19 @@ try {
   $("poseov").textContent = "3D view unavailable: " + e.message;
 }
 $("resetview").onclick = () => viewer && viewer.resetView();
+// Show-off mode: the 3D view fills the screen and the camera orbits slowly (for videos)
+function showoff(on) {
+  document.body.classList.toggle("showoff", on);
+  if (on && !$("showoffexit")) {
+    const b = document.createElement("button");
+    b.id = "showoffexit"; b.className = "btn"; b.textContent = "Leave show-off mode";
+    b.onclick = () => showoff(false);
+    document.body.appendChild(b);
+  }
+  if (!on && $("showoffexit")) $("showoffexit").remove();
+  if (viewer) { setTimeout(() => viewer.resize(), 50); viewer.setCinema(on); }
+}
+$("showoffbtn").onclick = () => showoff(!document.body.classList.contains("showoff"));
 
 // ============================================================ toasts ====
 const ICON = { ok: "&#10003;", warn: "!", bad: "&#9888;", info: "i" };

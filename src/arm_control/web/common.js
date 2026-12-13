@@ -241,11 +241,16 @@
       vec3 n = normalize(vNor);
       vec3 v = normalize(uEye - vWorld);
       if (dot(n, v) < 0.0) n = -n;
-      float diff = max(dot(n, uLight), 0.0);
+      // studio lighting: a key light, a soft fill from the other side, sky-and-floor
+      // ambient (brighter from above), a rim of light round the edges, and highlights
+      float key = max(dot(n, uLight), 0.0);
       float fill = max(dot(n, normalize(vec3(-0.5, 0.6, 0.35))), 0.0);
+      float hemi = 0.5 + 0.5 * n.z;
+      vec3 ambient = mix(vec3(0.50, 0.47, 0.45), vec3(0.92, 0.95, 1.0), hemi) * 0.36;
+      float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0) * 0.28;
       vec3 h = normalize(uLight + v);
-      float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.22;
-      vec3 c = uColor.rgb * (0.36 + 0.58 * diff + 0.16 * fill) + spec;
+      float spec = pow(max(dot(n, h), 0.0), 64.0) * 0.26;
+      vec3 c = uColor.rgb * (ambient + 0.6 * key + 0.15 * fill) + spec + rim * vec3(0.78, 0.82, 1.0);
       gl_FragColor = vec4(c, uColor.a);
     }`;
 
@@ -257,7 +262,8 @@
     constructor(canvas, theme) {
       this.c = canvas;
       this.t = theme;
-      const gl = (this.gl = canvas.getContext("webgl", { antialias: true }));
+      const gl = (this.gl = canvas.getContext("webgl", { antialias: true, stencil: true, preserveDrawingBuffer: true }));
+      this.shadows = true; // soft shadows on the table (see draw)
       if (!gl) throw new Error("WebGL not available");
       const sh = (type, src) => {
         const s = gl.createShader(type);
@@ -489,6 +495,11 @@
       gl.vertexAttribPointer(L.aPos, 3, gl.FLOAT, false, 0, 0);
       gl.bindBuffer(gl.ARRAY_BUFFER, buf.nor);
       gl.vertexAttribPointer(L.aNor, 3, gl.FLOAT, false, 0, 0);
+      if (this._shadow) { // shadow pass: squash onto the table along the light, draw as soft dark
+        model = M.mul(this._shadow, model);
+        color = [0, 0, 0];
+        alpha = 0.24;
+      }
       gl.uniformMatrix4fv(L.uModel, false, model);
       gl.uniform4f(L.uColor, color[0], color[1], color[2], alpha);
       if (mode !== undefined) return gl.drawArrays(mode, 0, buf.count);
@@ -512,6 +523,53 @@
           }
         }
       }
+    }
+
+    /**
+     * Shadows: every part of the arm and every object, flattened onto the table
+     * top along the light's direction and drawn see-through dark. The stencil
+     * buffer lets each pixel darken only once, so overlapping shadows don't
+     * get darker where they cross.
+     */
+    drawShadows(s, l) {
+      const gl = this.gl, h = s.baseT[14] + 0.0008; // the table top (+ a hair, so it doesn't flicker)
+      const S = M.ident(); // column-major: p' = p - l (p.z - h) / l.z
+      S[8] = -l[0] / l[2]; S[9] = -l[1] / l[2]; S[10] = 0;
+      S[12] = (l[0] / l[2]) * h; S[13] = (l[1] / l[2]) * h; S[14] = h;
+      gl.enable(gl.STENCIL_TEST);
+      gl.clearStencil(0);
+      gl.clear(gl.STENCIL_BUFFER_BIT);
+      gl.stencilFunc(gl.EQUAL, 0, 0xff);
+      gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      gl.uniform1f(this.loc.uUnlit, 1);
+      this._shadow = S;
+      this.drawRobot(s.joints, null, 1, (link) => link === "table" || link === "world");
+      for (const o of s.objects || []) if (this.scene[o.name] && !this.scene[o.name].flat) this.drawObject(o, this.scene[o.name], 1);
+      this._shadow = null;
+      gl.uniform1f(this.loc.uUnlit, 0);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.disable(gl.STENCIL_TEST);
+    }
+
+    /** Cinematic camera: a slow, smooth orbit round the arm (for recording videos). */
+    setCinema(on) {
+      cancelAnimationFrame(this._cinema);
+      this._cinema = null;
+      if (!on) return;
+      const start = performance.now(), az0 = this.view.az, d0 = this.view.dist;
+      const loop = () => {
+        const t = (performance.now() - start) / 1000;
+        this.view.az = az0 + t * 0.16;
+        this.view.el = 0.36 + 0.07 * Math.sin(t * 0.27);
+        this.view.dist = d0 * (1 + 0.06 * Math.sin(t * 0.19));
+        this.draw();
+        this._cinema = requestAnimationFrame(loop);
+      };
+      loop();
     }
 
     /** One object on the table (pose from Gazebo = its centre; meshes are authored from their base). */
@@ -565,6 +623,7 @@
         if (spec.alpha < 1) { seeThrough.push(o); continue; }
         this.drawObject(o, spec, 1);
       }
+      if (this.shadows) this.drawShadows(s, lt.map((c) => c / ll));
       const ZONE = { red: [0.9, 0.25, 0.2], green: [0.25, 0.75, 0.35], blue: [0.25, 0.45, 0.95], other: [0.6, 0.6, 0.65] };
       // ink: what the marker drew on the pad (thin dark strips just above the paper)
       for (const st of s.ink || []) {

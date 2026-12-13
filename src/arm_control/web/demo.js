@@ -352,6 +352,12 @@
       if (!ok) { handOn = false; $("b-hand").textContent = "✋ Hand control"; }
     };
     $("taskstop").onclick = () => (cancelled = true);
+    $("b-cinema").onclick = () => {
+      const on = document.body.classList.toggle("showoff");
+      $("b-cinema").textContent = on ? "Leave show-off mode" : "🎬 Show-off mode";
+      setTimeout(() => viewer.resize(), 50);
+      viewer.setCinema(on);
+    };
     $("loading").hidden = true;
   }
   main().catch((e) => { $("loading").textContent = `Couldn't load the demo: ${e.message}`; });

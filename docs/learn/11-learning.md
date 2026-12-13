@@ -60,10 +60,33 @@ positions) and moves the hand where the brain says. Gazebo's physics isn't the
 practice world's physics (the real fist isn't a disc, the block is 4 cm, not
 5, friction behaves differently), so how well the brain carries over is
 something to measure, not assume (`scripts/push_trials.py` does it). Any
-difference is the famous **sim-to-real gap**, and closing it is a big
-part of real robot learning: make the practice world more realistic, add
-random variations so the brain copes with anything ("domain
-randomization"), or keep learning on the real robot.
+difference is the famous **sim-to-real gap**.
+
+Here is what we measured (5 pushes each, the same block and the same goals
+7 to 11 cm away; "on the goal" means within 15 mm):
+
+| | on the goal | average distance off |
+|---|---|---|
+| hand-written push | 2 of 5 | 28 mm |
+| trained brain (95 % in its practice world) | **0 of 5** | 100 mm |
+
+The brain that scored 95 % in practice failed every time in Gazebo.
+Following one push step by step shows why:
+
+1. It went behind the block and pushed it straight towards the goal, as it
+   had learned. The block got to **22 mm** from the goal.
+2. It didn't slow down. In the practice world a pushed block stops almost
+   at once; in Gazebo the block slides on, and the fist keeps contact
+   longer. So the block overshot the goal.
+3. To go round and push the block back, the hand would have had to leave
+   the practice area (x up to 46 cm), which it never did in training. It
+   pushed sideways instead, and the block ended 22 cm away.
+
+Nothing was broken: the brain only knows the world it practised in. That's
+why closing the gap is a big part of real robot learning. You can make the
+practice world more realistic, add random variations (friction, hand size,
+delays) so the brain copes with anything ("domain randomization"), or keep
+learning on the real robot.
 
 ## Try it
 
